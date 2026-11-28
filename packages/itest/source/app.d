@@ -10,6 +10,8 @@ module app;
 //   - all handled signals: SIGTERM + SIGINT forwarded, SIGPIPE ignored
 //   - an agent crash surfaces as a non-zero exit
 //   - a dead sink is logged and does not fail the run
+//   - a slow sink still gets the terminal event; a hung one holds the pod only for
+//     AGENT_SINK_FLUSH_MS
 //   - robustness against an agent that leaves a child holding stdout open
 //   - a wedged agent is force-stopped at the run deadline, still reporting a terminal
 //     event, and the agent's stderr reaches the pod log tagged
@@ -31,7 +33,7 @@ import std.string : indexOf, splitLines, strip, toLower;
 
 import core.sys.posix.signal : kill, SIGINT, SIGPIPE, SIGTERM;
 import core.thread : Thread;
-import core.time : msecs, MonoTime, seconds;
+import core.time : Duration, msecs, MonoTime, seconds;
 
 private int failures = 0;
 private string supervisor;
@@ -58,11 +60,11 @@ private struct Result
 private enum postDeadline = 30.seconds;
 
 /// The next connection, or null if none arrives before the deadline.
-private Socket acceptWithin(Socket listener)
+private Socket acceptWithin(Socket listener, Duration deadline = postDeadline)
 {
 	auto readable = new SocketSet(1);
 	readable.add(listener);
-	return Socket.select(readable, null, null, postDeadline) > 0 ? listener.accept() : null;
+	return Socket.select(readable, null, null, deadline) > 0 ? listener.accept() : null;
 }
 
 /// A listener on a loopback port the kernel picks, so the itest never collides with
@@ -188,6 +190,8 @@ int main(string[] args)
 	agentCrash();
 	deadSinkLogs();
 	deadSinkBurst();
+	slowSinkGetsTerminalEvent();
+	hungSinkReleasesAtFlushLimit();
 	orphanRobustness();
 	terminalShutdown();
 	runDeadline();
@@ -397,9 +401,68 @@ private void deadSinkLogs()
 private void deadSinkBurst()
 {
 	writeln("dead sink: a burst still reaches stdout in full");
-	auto r = run(["MOCK_LINES": "40", "AGENT_NOTIFY_URL": "http://127.0.0.1:1/notify"]);
+	// The flush limit is cut short: 42 events at three refused attempts each would
+	// otherwise hold the exit for most of the default minute.
+	auto r = run(["MOCK_LINES": "40", "AGENT_NOTIFY_URL": "http://127.0.0.1:1/notify",
+			"AGENT_SINK_FLUSH_MS": "2000"]);
 	check("all 40 lines streamed", payloadCount(r.lines) == 40);
 	check("exit 0", r.code == 0);
+}
+
+/// A consumer that settles its work on the terminal event never hears that the agent
+/// finished when the supervisor exits with that event still queued. Each POST here takes
+/// long enough that the queue is over eight seconds behind when the agent exits; the
+/// supervisor must wait for the sink rather than leave after five.
+private void slowSinkGetsTerminalEvent()
+{
+	writeln("slow sink: the terminal event is still delivered");
+	ushort port;
+	auto listener = listenLocal(port);
+
+	auto pipes = pipeProcess([supervisor, "--", mock], Redirect.stdout,
+		withSource(["MOCK_LINES": "5", "AGENT_NOTIFY_URL": "http://127.0.0.1:" ~ port.to!string ~ "/notify"]));
+
+	// 7 posts: `agent started`, the 5 agent outputs, then `agent succeeded`.
+	string[] posts;
+	foreach (_; 0 .. 7)
+	{
+		auto conn = acceptWithin(listener, 5.seconds);
+		if (conn is null)
+			break;
+		posts ~= readBody(conn);
+		Thread.sleep(1200.msecs);
+		conn.send("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+		conn.close();
+	}
+	foreach (line; pipes.stdout.byLine)
+	{
+	}
+	const code = wait(pipes.pid);
+	listener.close();
+
+	check("every event delivered", posts.length == 7);
+	check("terminal event delivered", emitted(posts, `"status":"succeeded"`) && emitted(posts, `"exitCode":0`));
+	check("exit 0", code == 0);
+}
+
+/// A sink that accepts and never answers must not hold the pod: the supervisor leaves
+/// when `AGENT_SINK_FLUSH_MS` has passed, and says what it left behind.
+private void hungSinkReleasesAtFlushLimit()
+{
+	writeln("hung sink: the supervisor exits at AGENT_SINK_FLUSH_MS");
+	ushort port;
+	auto listener = listenLocal(port); // never accepted: a POST connects, then waits
+
+	const started = MonoTime.currTime;
+	auto r = run(["MOCK_LINES": "1", "AGENT_NOTIFY_URL": "http://127.0.0.1:" ~ port.to!string ~ "/notify",
+			"AGENT_SINK_FLUSH_MS": "300"]);
+	const took = MonoTime.currTime - started;
+	listener.close();
+
+	check("output still streamed", emitted(r.lines, `"i":0`));
+	check("exit 0", r.code == 0);
+	check("released at the configured limit, not the default", took < 3.seconds);
+	check("undelivered events reported", r.err.canFind("sinks still behind at exit"));
 }
 
 private void orphanRobustness()

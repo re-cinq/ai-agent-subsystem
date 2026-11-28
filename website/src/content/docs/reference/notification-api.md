@@ -314,6 +314,14 @@ Backoff before the retry following a failed attempt *n* (1-based) is `min(baseMs
 | `AGENT_SINK_RETRY_BASE_MS` | `200` | Base backoff, doubled each retry. |
 | `AGENT_SINK_RETRY_MAX_MS` | `5000` | Cap on the backoff between retries. |
 
+Events are delivered one at a time, in order, while the run goes on. When the agent exits, the supervisor waits for the events still queued, the terminal `agent` event last among them, before the pod ends. That wait is bounded so that an unreachable sink cannot hold the pod:
+
+| Env var | Default | Meaning |
+| --- | --- | --- |
+| `AGENT_SINK_FLUSH_MS` | `60000` | Longest wait at exit for queued events to reach the sinks. Unset, non-numeric or not positive means the default. |
+
+When the wait runs out, the supervisor logs `sinks still behind at exit; N event(s) kept on stdout only` and exits; those events, the terminal one included, are then only in the pod logs. A consumer that settles its work on the terminal event should answer each `POST` quickly, and raise `AGENT_SINK_FLUSH_MS` if its listener can fall more than a minute behind. A run stopped at its deadline (exit code 124) waits at most 5 seconds, because the pod's own deadline follows.
+
 ## Configuration
 
 The controller derives the run container's environment from the recipe. You don't normally set these by hand — declare `spec.output.sinks` and the controller injects them — but they define the runtime contract:
@@ -323,6 +331,7 @@ The controller derives the run container's environment from the recipe. You don'
 | `AGENT_SINKS` | JSON array of sinks, e.g. `[{"type":"http","url":"http://collector/notify"}]`. |
 | `AGENT_NOTIFY_URL` | Convenience shorthand: an http sink URL, appended to the sinks. |
 | `AGENT_SINK_RETRY_*` | Retry tuning (see above). |
+| `AGENT_SINK_FLUSH_MS` | How long the exit waits for queued events (see above). Set it in the recipe's env. |
 | `AGENT_NAME`, `STATION_NAME`, `TASK_ID`, `POD_NAME`, `POD_NAMESPACE` | The run identity stamped into every envelope's `source`. |
 
 ## Filtering

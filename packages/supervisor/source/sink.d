@@ -72,13 +72,9 @@ private void queueDelivery(PendingDelivery delivery) nothrow
 	});
 }
 
-/// Long enough for a live sink to take a run's last events, short enough that a dead one
-/// cannot hold the pod.
-enum sinkFlushDeadline = 5.seconds;
-
 /// Wait, at most `within`, for the queued events to reach the sinks; called before the
 /// supervisor exits. A sink still failing when the time is up loses the rest.
-void flushSinks(Duration within = sinkFlushDeadline) nothrow
+void flushSinks(Duration within) nothrow
 {
 	const giveUp = MonoTime.currTime + within;
 	while (delivering && MonoTime.currTime < giveUp)
