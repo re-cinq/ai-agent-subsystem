@@ -39,7 +39,7 @@ spec:
           # Pinned inline (not only via the kustomize `images:` overlay) so
           # `kubectl apply -f deploy/controller.yaml` is safe standalone, not just
           # `apply -k deploy`. Kept in sync by scripts/pin-image-digests.sh.
-          image: ghcr.io/re-cinq/ai-agent-controller@sha256:0ea35e3e02f3da88212afa5e33179f9d36a624a159b972fb351b6e180d28dfd4
+          image: ghcr.io/re-cinq/ai-agent-controller@sha256:9cf8516d29ebda2c558ca03b53aeb67f9864dee592d2f40c87cbc6b17e53de03
           imagePullPolicy: IfNotPresent
           env:
             - name: NAMESPACE
@@ -55,7 +55,7 @@ spec:
             # Image whose init container injects the agent runtime + supervisor
             # into each run pod. Override with ai-agent:dev for local clusters.
             - name: AGENT_IMAGE
-              value: ghcr.io/re-cinq/ai-agent@sha256:6ccb9ccb3f146252ff50097779a9bb173045616623baaac5144e7137f71114c5
+              value: ghcr.io/re-cinq/ai-agent@sha256:a3a82e0ab5494c39458f22e6d6b83e4b95da9be555478ad4bf199b57f929cb0f
             # Bytes of run-pod log kept in status.output (the tail). Bounds the
             # Agent object under etcd's ~1.5 MB per-object limit. Default 256 KiB.
             - name: MAX_OUTPUT_BYTES
