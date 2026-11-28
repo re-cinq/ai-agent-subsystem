@@ -11,7 +11,7 @@ import agentcore.core.log : logError;
 import agentcore.core.openfiles : capOpenFileLimit;
 import realtime : superviseRealtime;
 import sink : flushSinks;
-import supervise : supervise, installSignalForwarding;
+import supervise : installSignalForwarding, sinkFlushFromEnv, supervise;
 
 private __gshared int g_exitCode = 1;
 
@@ -47,7 +47,7 @@ int main(string[] args)
 			g_exitCode = 1;
 		}
 
-		flushSinks();
+		flushSinks(sinkFlushFromEnv());
 		try
 			exitEventLoop();
 		catch (Exception e)

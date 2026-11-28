@@ -10,6 +10,10 @@ the npm package versions.
 
 - On a cluster whose `agent-secrets` holds `AGENT_PROVIDER=foundry`, the ModelCatalog probes each model the AgentDefinitions name on its Foundry deployment and adds one `provider: foundry` entry per vendor. A `404` leaves the model out; a `401`, `403` or `5xx` is the entry's `error`. The ModelCatalog reference says when a caller should treat a model as not verified.
 
+### Fixed
+
+- **A sink that is behind at exit still receives the terminal event.** At exit the supervisor waited 5 seconds for the events still queued for its HTTP sinks and then left, so a sink more than 5 seconds behind never received `agent` / `succeeded` or `failed`, and a consumer that settles its work on that event kept waiting. The wait is now 60 seconds, and `AGENT_SINK_FLUSH_MS` on the run container sets it (unset, non-numeric or not positive means the default). An unreachable sink therefore holds the pod for up to that long after the agent exits, instead of 5 seconds. A run stopped at its deadline still waits at most 5 seconds. See [Delivery & retry](https://re-cinq.github.io/ai-agent-subsystem/reference/notification-api/#delivery--retry).
+
 ## v0.21.3
 
 ### Fixed

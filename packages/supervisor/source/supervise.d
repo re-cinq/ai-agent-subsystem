@@ -4,7 +4,7 @@ import core.stdc.signal : signal, SIG_IGN, SIGINT, SIGTERM;
 import core.sys.posix.signal : kill, SIGKILL, SIGPIPE;
 import core.sys.posix.unistd : _exit;
 import core.sys.posix.sys.types : pid_t;
-import core.time : Duration, msecs;
+import core.time : Duration, msecs, seconds;
 
 import vibe.core.core : disableDefaultSignalHandlers, runTask, sleep;
 import vibe.core.process : pipeProcess, Redirect, ProcessPipes;
@@ -15,9 +15,9 @@ import std.process : environment;
 
 import agentcore.vendors.select : agentForModel, validatedProviderEnv;
 import std.file : exists;
-import agentcore.core.env : defaultExitGraceMs, defaultMaxUploadBytes, defaultWorkspace,
+import agentcore.core.env : defaultExitGraceMs, defaultMaxUploadBytes, defaultSinkFlushMs, defaultWorkspace,
 	envAgentName, envConversationPin, envConversationSource, envDeadlineMs, envExitGraceMs,
-	envDelivery, envMaxUploadBytes, envModel, envProvider, envSelect, envWatch, envWorkspace;
+	envDelivery, envMaxUploadBytes, envModel, envProvider, envSelect, envSinkFlushMs, envWatch, envWorkspace;
 import agentcore.delivery.plan : delivers, parsePlan;
 import agentcore.crds.output_sink : OutputSink;
 import agentcore.output.event : EventSource, sourceFromEnv;
@@ -295,7 +295,7 @@ void finishRun(const OutputSink[] sinks, in EventSource source, int code, string
 	// even though the work is done (#58). _exit guarantees PID 1 dies so the pod and
 	// Job finish promptly; stdout is already flushed per event, and any grandchildren
 	// die with the container once PID 1 is gone.
-	flushSinks();
+	flushSinks(finalFlushLimit(code, sinkFlushFromEnv()));
 	_exit(code);
 	assert(0, "unreachable");
 }
@@ -469,7 +469,7 @@ bool waitFlag(ref bool flag, Duration limit)
 
 /// A positive-millisecond duration read from `name`, falling back to `whenUnset` when
 /// the variable is missing, non-numeric or non-positive.
-Duration msFromEnv(string name, Duration whenUnset)
+Duration msFromEnv(string name, Duration whenUnset) nothrow
 {
 	try
 	{
@@ -492,6 +492,25 @@ Duration msFromEnv(string name, Duration whenUnset)
 Duration exitGraceFromEnv()
 {
 	return msFromEnv(envExitGraceMs, defaultExitGraceMs.msecs);
+}
+
+/// How long the exit waits for the sinks, from the environment, falling back to the
+/// default when unset or unparseable.
+Duration sinkFlushFromEnv() nothrow
+{
+	return msFromEnv(envSinkFlushMs, defaultSinkFlushMs.msecs);
+}
+
+/// What is left of the margin between the supervisor's deadline and the Job's once a
+/// wedged agent has been forced down.
+private enum deadlineFlushLimit = 5.seconds;
+
+/// The flush limit for a run that ended with `code`. A run stopped at its deadline has
+/// only the margin before the kubelet kills the pod, so it keeps the short wait; any
+/// other run waits the `configured` time.
+Duration finalFlushLimit(int code, Duration configured) @safe pure nothrow
+{
+	return code == deadlineExitCode && configured > deadlineFlushLimit ? deadlineFlushLimit : configured;
 }
 
 /// The run deadline from the environment. Absent or unparseable means no supervisor-side
@@ -596,6 +615,37 @@ unittest
 	exitGraceFromEnv().should.equal(defaultExitGraceMs.msecs);
 	environment[envExitGraceMs] = "0";
 	exitGraceFromEnv().should.equal(defaultExitGraceMs.msecs);
+}
+
+unittest
+{
+	scope (exit)
+		environment.remove(envSinkFlushMs);
+
+	// A positive value is the flush limit in milliseconds.
+	environment[envSinkFlushMs] = "250";
+	sinkFlushFromEnv().should.equal(250.msecs);
+
+	// Unset, non-numeric and non-positive all fall back to the one-minute default.
+	environment.remove(envSinkFlushMs);
+	sinkFlushFromEnv().should.equal(60.seconds);
+	environment[envSinkFlushMs] = "abc";
+	sinkFlushFromEnv().should.equal(60.seconds);
+	environment[envSinkFlushMs] = "0";
+	sinkFlushFromEnv().should.equal(60.seconds);
+	environment[envSinkFlushMs] = "-5";
+	sinkFlushFromEnv().should.equal(60.seconds);
+}
+
+unittest
+{
+	// A run that ended on its own waits the configured time for its sinks.
+	finalFlushLimit(0, 60.seconds).should.equal(60.seconds);
+	finalFlushLimit(1, 60.seconds).should.equal(60.seconds);
+	// One stopped at the deadline has only the margin before the Job's own deadline.
+	finalFlushLimit(deadlineExitCode, 60.seconds).should.equal(5.seconds);
+	// A shorter configured limit is kept there too.
+	finalFlushLimit(deadlineExitCode, 300.msecs).should.equal(300.msecs);
 }
 
 unittest

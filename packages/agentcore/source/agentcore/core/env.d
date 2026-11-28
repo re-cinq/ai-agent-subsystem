@@ -95,6 +95,13 @@ enum envConversationAuthValue = "AGENT_CONVERSATION_CREDENTIAL";
 enum envExitGraceMs = "AGENT_EXIT_GRACE_MS";
 enum defaultExitGraceMs = 5000;
 
+// How long the supervisor waits at exit for the events still queued for its sinks. The
+// terminal lifecycle event is the last of them, and a consumer that settles its work on
+// that event never hears of a run whose supervisor left first. A minute covers a sink
+// that is slow or mid-rollout; a dead one holds the pod no longer than this.
+enum envSinkFlushMs = "AGENT_SINK_FLUSH_MS";
+enum defaultSinkFlushMs = 60_000;
+
 // The supervisor's own run deadline. An agent that neither exits nor emits a terminal
 // event leaves the supervisor waiting until the kubelet kills the pod at the Job's
 // activeDeadlineSeconds — which takes the terminal `agentExit` event with it, so
