@@ -2,12 +2,12 @@
 controller:
   image:
     repository: ghcr.io/re-cinq/ai-agent-controller
-    digest: sha256:0ea35e3e02f3da88212afa5e33179f9d36a624a159b972fb351b6e180d28dfd4
+    digest: sha256:9cf8516d29ebda2c558ca03b53aeb67f9864dee592d2f40c87cbc6b17e53de03
   # A PodMonitor for a cluster that runs the Prometheus operator.
   podMonitor: { enabled: false }
 
 # Injected into each run pod as the init container that provides the agent runtime.
-agentImage: ghcr.io/re-cinq/ai-agent@sha256:6ccb9ccb3f146252ff50097779a9bb173045616623baaac5144e7137f71114c5
+agentImage: ghcr.io/re-cinq/ai-agent@sha256:a3a82e0ab5494c39458f22e6d6b83e4b95da9be555478ad4bf199b57f929cb0f
 
 # The agent CLI each vendor's init installs, published in the agent-subsystem-versions
 # ConfigMap. Set by scripts/pin-image-digests.sh from the D pins; a unit test holds them equal.
