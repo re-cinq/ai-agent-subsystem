@@ -184,6 +184,8 @@ The supervisor is the Pod's entrypoint (PID 1). It:
 - Forwards `SIGTERM`/`SIGINT` to the agent for graceful shutdown, and ignores `SIGPIPE` so a broken
   sink can't kill it.
 - Exits with the agent's exit code.
+- Starts the agent once more, without the resume, when its CLI could not continue the conversation
+  the run was handed. See [continuing a conversation](#continuing-a-conversation).
 - Archives this run's conversation state and POSTs it back when the recipe set
   `resources.conversation.pin`, so a later run can continue it. Best-effort: a failed save costs the
   *next* run its continuity, never this one its result.
@@ -273,6 +275,26 @@ returning no arguments rather than appearing to support it.
 
 Everything on this path is best-effort. A missing or unreachable archive leaves the run with a fresh
 conversation, and a failed save costs the *next* run its continuity — never this one its result.
+
+The same holds for state the CLI cannot resume. Nothing records which vendor's CLI wrote an archive,
+so a run whose model was changed to another vendor's restores state its CLI does not read: a Claude
+run handed a Gemini archive finds no session under `.claude/projects`, and `claude --resume <id>`
+exits `1` with `No conversation found with session ID` before its first turn. A transcript the CLI
+cannot parse, or an archive that was never saved, ends the same way. The supervisor therefore holds
+back the output of an agent that was asked to resume until the CLI announces a session. When the
+agent instead exits non-zero without one, the supervisor:
+
+- writes what the agent printed to the pod log, prefixed `[conversation]`, and keeps it off stdout
+  and the sinks, so a consumer does not take the refusal for the run's result;
+- raises one `agent`/`running` lifecycle event with `tool: "conversation"` and
+  `reason: "resume-failed"`;
+- runs the agent again with the argv of a run that continues nothing (`Agent.freshCommand`), under
+  the same `pin`, within what is left of the run deadline.
+
+The agent then works from its prompt alone: the earlier turns are lost to it, and the conversation
+the run saves starts at this run. A run that was resumed and fails later is not run again, and
+neither is a run that received `SIGTERM` or `SIGINT`. Only batch runs do this; a
+[realtime session](../tasks/realtime-sessions.md) resuming a session its CLI refuses still fails.
 
 ## Skills
 

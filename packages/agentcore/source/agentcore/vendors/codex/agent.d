@@ -58,6 +58,22 @@ final class CodexAgent : Agent, AgentSecretAliases, AgentProviderSwitch
 		return ".codex/sessions";
 	}
 
+	/// Turns `codex … exec resume <id> … <prompt>` back into `codex … exec … -- <prompt>`.
+	/// The subcommand is looked for only after the `-c` overrides, so an override's value
+	/// is never taken for it.
+	override string[] freshCommand(const string[] argv) const @safe
+	{
+		size_t exec = 1;
+		while (exec + 1 < argv.length && argv[exec] == "-c")
+			exec += 2;
+		if (exec + 3 >= argv.length || argv[exec] != "exec" || argv[exec + 1] != "resume")
+			return argv.dup;
+		string[] fresh = argv[0 .. exec + 1].dup;
+		fresh ~= argv[exec + 3 .. $ - 1];
+		fresh ~= ["--", argv[$ - 1]];
+		return fresh;
+	}
+
 	override string[] command(in AgentDefinitionSpec recipe, string renderedPrompt,
 		in ConversationArgs conv) const @safe
 	{
@@ -225,4 +241,29 @@ version (unittest) import fluent.asserts;
 		"-c", `mcp_servers.gh.args=["-c","export GITHUB_TOKEN=\"$MCP_GH_GITHUB_TOKEN\"; exec \"$0\" \"$@\"","gh-mcp"]`,
 		"-c", `mcp_servers.gh.env_vars=["MCP_GH_GITHUB_TOKEN"]`,
 	]);
+}
+
+@safe unittest
+{
+	// Without its resume, a resuming argv is the argv of a run that continues nothing:
+	// the subcommand goes and the prompt is behind `--` again, MCP overrides or not.
+	AgentDefinitionSpec recipe;
+	recipe.model = "gpt-5-codex";
+	recipe.permissionMode = PermissionMode.bypass;
+	const codex = new CodexAgent;
+	codex.freshCommand(codex.command(recipe, "next turn", ConversationArgs("sess-1", "")))
+		.should.equal(codex.command(recipe, "next turn", ConversationArgs.init));
+
+	recipe.resources.mcpServers = [McpServer("exec", McpTransport.stdio, "resume")];
+	codex.freshCommand(codex.command(recipe, "resume", ConversationArgs("sess-1", "")))
+		.should.equal(codex.command(recipe, "resume", ConversationArgs.init));
+}
+
+@safe unittest
+{
+	// An argv that resumes nothing comes back as it is, whatever its prompt says.
+	AgentDefinitionSpec recipe;
+	const codex = new CodexAgent;
+	const fresh = codex.command(recipe, "exec resume it", ConversationArgs.init);
+	codex.freshCommand(fresh).should.equal(fresh);
 }

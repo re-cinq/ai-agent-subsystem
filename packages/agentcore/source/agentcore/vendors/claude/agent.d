@@ -1,5 +1,8 @@
 module agentcore.vendors.claude.agent;
 
+import std.algorithm.iteration : filter;
+import std.algorithm.searching : countUntil;
+import std.array : array;
 import std.conv : to;
 
 import agentcore.vendors.base.agent : Agent, AgentProviderSwitch, ConversationArgs, StdinSession;
@@ -53,6 +56,21 @@ final class ClaudeAgent : Agent, StdinSession, AgentProviderSwitch
 		in ConversationArgs conv) const @safe
 	{
 		return flags(recipe, conv) ~ ["--", renderedPrompt];
+	}
+
+	/// Drops `--resume <id>` and the `--fork-session` that goes with it. Only the flags
+	/// are searched: what follows the `--` terminator is the prompt.
+	override string[] freshCommand(const string[] argv) const @safe
+	{
+		const terminator = argv.countUntil("--");
+		const flags = terminator < 0 ? argv : argv[0 .. terminator];
+		const resume = flags.countUntil("--resume");
+		if (resume < 0 || resume + 1 >= flags.length)
+			return argv.dup;
+		string[] fresh = argv[0 .. resume].dup;
+		fresh ~= flags[resume + 2 .. $].filter!(flag => flag != "--fork-session").array;
+		fresh ~= argv[flags.length .. $];
+		return fresh;
 	}
 
 	override string[] sessionCommand(in AgentDefinitionSpec recipe, in ConversationArgs conv) const @safe
@@ -364,4 +382,34 @@ unittest // a claude user turn is a stream-json user message whose text survives
 	import std.algorithm.searching : canFind;
 
 	line.canFind('\n').should.equal(false);
+}
+
+@safe unittest
+{
+	// Without its resume, a resuming argv is the argv of a run that continues nothing,
+	// fork or not, for a one-shot command and for a session.
+	AgentDefinitionSpec recipe;
+	recipe.model = "claude-sonnet-4-6";
+	recipe.maxTurns = 3;
+	const claude = new ClaudeAgent;
+	foreach (pin; ["", "new-2"])
+	{
+		claude.freshCommand(claude.command(recipe, "next turn", ConversationArgs("prev-1", pin)))
+			.should.equal(claude.command(recipe, "next turn", ConversationArgs("", pin)));
+		claude.freshCommand(claude.sessionCommand(recipe, ConversationArgs("prev-1", pin)))
+			.should.equal(claude.sessionCommand(recipe, ConversationArgs("", pin)));
+	}
+}
+
+@safe unittest
+{
+	// A prompt that reads like the flags is left alone, and so is an argv that
+	// resumes nothing.
+	AgentDefinitionSpec recipe;
+	const claude = new ClaudeAgent;
+	foreach (prompt; ["--resume", "--fork-session"])
+		claude.freshCommand(claude.command(recipe, prompt, ConversationArgs("prev-1", "new-2")))
+			.should.equal(claude.command(recipe, prompt, ConversationArgs("", "new-2")));
+	const fresh = claude.command(recipe, "--fork-session", ConversationArgs("", "new-2"));
+	claude.freshCommand(fresh).should.equal(fresh);
 }

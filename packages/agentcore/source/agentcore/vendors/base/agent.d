@@ -52,6 +52,15 @@ interface Agent
 	/// instead of silently starting fresh every round.
 	string[] pinConversationArgs(string conversationId) const @safe;
 
+	/// `argv`, as `command` built it, without its request to continue a conversation:
+	/// what `command` builds for the same run with an empty `conv.resume`. `argv` itself
+	/// when it continues nothing.
+	///
+	/// The supervisor runs this argv when the CLI could not resume: the restored state
+	/// was written by another vendor's CLI, is unreadable, or is not there. Only the
+	/// adapter knows where its CLI carries the resume, so only it can take it out.
+	string[] freshCommand(const string[] argv) const @safe;
+
 	/// Convenience for callers with no conversation to continue.
 	final string[] command(in AgentDefinitionSpec recipe, string renderedPrompt) const @safe
 	{

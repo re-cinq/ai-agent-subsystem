@@ -38,6 +38,12 @@ final class GeminiAgent : Agent, AgentEnv
 		return ".gemini";
 	}
 
+	/// Drops the `--resume latest` that `command` ends a resuming argv with.
+	override string[] freshCommand(const string[] argv) const @safe
+	{
+		return argv.length >= 2 && argv[$ - 2 .. $] == ["--resume", "latest"] ? argv[0 .. $ - 2].dup : argv.dup;
+	}
+
 	override string[] command(in AgentDefinitionSpec recipe, string renderedPrompt,
 		in ConversationArgs conv) const @safe
 	{
@@ -169,4 +175,16 @@ version (unittest) import fluent.asserts;
 	const cmd = (new GeminiAgent).command(recipe, "Task", ConversationArgs("sess-xyz", ""));
 	cmd[$ - 2 .. $].should.equal(["--resume", "latest"]);
 	cmd.should.not.contain("sess-xyz");
+}
+
+@safe unittest
+{
+	// Without its resume, a resuming argv is the argv of a run that continues nothing;
+	// an argv that resumes nothing comes back as it is.
+	AgentDefinitionSpec recipe;
+	recipe.permissionMode = PermissionMode.bypass;
+	const gemini = new GeminiAgent;
+	const fresh = gemini.command(recipe, "Task", ConversationArgs.init);
+	gemini.freshCommand(gemini.command(recipe, "Task", ConversationArgs("sess-xyz", ""))).should.equal(fresh);
+	gemini.freshCommand(fresh).should.equal(fresh);
 }
