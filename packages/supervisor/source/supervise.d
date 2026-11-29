@@ -4,7 +4,7 @@ import core.stdc.signal : signal, SIG_IGN, SIGINT, SIGTERM;
 import core.sys.posix.signal : kill, SIGKILL, SIGPIPE;
 import core.sys.posix.unistd : _exit;
 import core.sys.posix.sys.types : pid_t;
-import core.time : Duration, msecs, seconds;
+import core.time : Duration, MonoTime, msecs, seconds;
 
 import vibe.core.core : disableDefaultSignalHandlers, runTask, sleep;
 import vibe.core.process : pipeProcess, Redirect, ProcessPipes;
@@ -16,9 +16,9 @@ import std.process : environment;
 import agentcore.vendors.select : agentForModel, validatedProviderEnv;
 import std.file : exists;
 import agentcore.core.env : defaultExitGraceMs, defaultMaxUploadBytes, defaultSinkFlushMs, defaultWorkspace,
-	envAgentName, envConversationPin, envConversationSource, envDeadlineMs, envExitGraceMs,
+	envAgentName, envConversationId, envConversationPin, envConversationSource, envDeadlineMs, envExitGraceMs,
 	envDelivery, envMaxUploadBytes, envModel, envProvider, envSelect, envSinkFlushMs, envWatch, envWorkspace;
-import agentcore.delivery.plan : delivers, parsePlan;
+import agentcore.delivery.plan : DeliveryPlan, delivers, parsePlan;
 import agentcore.crds.output_sink : OutputSink;
 import agentcore.output.event : EventSource, sourceFromEnv;
 import agentcore.core.exec : findExecutable;
@@ -31,6 +31,7 @@ import agentcore.output.session : sessionEvent, sessionIdFor;
 import agentcore.output.terminal : terminalFor;
 import archive : collect, tarGz;
 import outbox : fillOutbox, headOf;
+import resume : ResumeGate, resumeFailed;
 import sink : emit, flushSinks, postConversation, postUpload;
 
 /// How often the wait loop polls the agent's exit / terminal-event state.
@@ -63,6 +64,10 @@ private __gshared pid_t g_childPid = 0;
 /// it does instead of being lost (#128).
 private __gshared int g_pendingSignal = 0;
 
+/// Set once a termination signal reached a batch run: whatever the agent then exits
+/// with, the run is ending and no other attempt may start.
+private __gshared bool g_signalled = false;
+
 /// Set in realtime mode, where a termination signal ends the session gracefully — its
 /// conversation saved — instead of being forwarded to an agent that may be between turns.
 __gshared bool g_realtime = false;
@@ -75,8 +80,12 @@ __gshared bool g_terminate = false;
 extern (C) private void forwardSignal(int sig) nothrow @nogc @system
 {
 	if (g_realtime)
+	{
 		g_terminate = true;
-	else if (g_childPid > 0)
+		return;
+	}
+	g_signalled = true;
+	if (g_childPid > 0)
 		kill(g_childPid, sig);
 	else
 		g_pendingSignal = sig;
@@ -138,34 +147,93 @@ int supervise(string[] agentArgv)
 		return 1;
 	}
 
+	// The agent is asked to continue a conversation when the controller gave the run
+	// one and the vendor's argv carries it. `freshArgv` is the same run without it.
+	const resumeId = environment.get(envConversationId, "");
+	const freshArgv = resumeId.length ? agentForModel(environment.get(envModel, ""))
+		.freshCommand(agentArgv) : agentArgv;
+	const begun = MonoTime.currTime;
+
 	string sessionId;
-	AgentProcess agent;
+	void delegate(string) nothrow forward = (string payload) nothrow {
+		emit(sinks, source, payload, selected(selectors, provider, payload));
+		announceSession(sinks, source, provider, payload, sessionId);
+	};
+
+	Attempt attempt;
 	try
-		agent = new AgentProcess(agentArgv, false, provider, (string payload) nothrow {
-			emit(sinks, source, payload, selected(selectors, provider, payload));
-			announceSession(sinks, source, provider, payload, sessionId);
-		});
+		attempt = new Attempt(agentArgv, freshArgv != agentArgv, provider, forward);
 	catch (Exception e)
-	{
-		logError("[supervisor] failed to start agent: " ~ e.msg);
-		emit(sinks, source, agentFailed("spawn").toJson);
-		fillOutbox(delivery, 1, startHead);
-		return 1;
-	}
+		return spawnFailed(sinks, source, delivery, startHead, e);
 
 	emit(sinks, source, LifecycleEvent(Phase.agent, Status.started).toJson);
 
-	const code = awaitOutcome(grace, deadline, agent);
+	auto code = attempt.outcome(grace, deadline);
 
-	// Let the reader flush output buffered right up to the terminal event before we
-	// hard-exit. Wait for it to drain to EOF rather than a blind fixed sleep (which
-	// could cut off a large final burst), but cap the wait: a stray grandchild can hold
-	// stdout open forever, and pod teardown must not block on that (#58).
-	cast(void) waitFlag(agent.readerDone, drainDeadline);
+	// The CLI refused the conversation before it started a session: run the agent once
+	// more without it. The agent's brief still carries the task; the earlier turns are
+	// what the run loses. A run that was told to stop, or is out of time, ends instead.
+	const left = deadline - (MonoTime.currTime - begun);
+	if (attempt.gate.refused(code) && !g_signalled && (deadline <= Duration.zero || left > Duration.zero))
+	{
+		foreach (line; attempt.gate.drop())
+			logError("[conversation] not resumed, the agent wrote: " ~ line);
+		logError("[conversation] " ~ resumeId ~ " could not be continued (the agent exited "
+				~ code.to!string ~ " before it started a session); starting a fresh conversation");
+		emit(sinks, source, resumeFailed.toJson);
+
+		try
+			attempt = new Attempt(freshArgv.dup, false, provider, forward);
+		catch (Exception e)
+			return spawnFailed(sinks, source, delivery, startHead, e);
+		code = attempt.outcome(grace, deadline <= Duration.zero ? deadline : left);
+	}
+	else
+		foreach (line; attempt.gate.release())
+			forward(line);
 
 	fillOutbox(delivery, code, startHead);
 	finishRun(sinks, source, code, environment.get(envConversationPin, ""), sessionId);
 	assert(0, "unreachable");
+}
+
+/// The run ends before its agent ran: the process could not be started.
+private int spawnFailed(const OutputSink[] sinks, in EventSource source, const DeliveryPlan delivery,
+	string startHead, Exception e)
+{
+	logError("[supervisor] failed to start agent: " ~ e.msg);
+	emit(sinks, source, agentFailed("spawn").toJson);
+	fillOutbox(delivery, 1, startHead);
+	return 1;
+}
+
+/// One run of the agent process, its output passing through a `ResumeGate` on its way
+/// to `forward`. Spawning throws when the process cannot start.
+private final class Attempt
+{
+	ResumeGate gate;
+	AgentProcess agent;
+
+	this(string[] argv, bool resuming, string provider, void delegate(string) nothrow forward)
+	{
+		gate = ResumeGate(resuming);
+		agent = new AgentProcess(argv, false, provider, (string payload) nothrow {
+			foreach (line; gate.admit(payload, sessionIdFor(provider, payload).length > 0))
+				forward(line);
+		});
+	}
+
+	/// The exit code to report once the agent is over and its output is read.
+	int outcome(Duration grace, Duration deadline)
+	{
+		const code = awaitOutcome(grace, deadline, agent);
+		// Let the reader flush output buffered right up to the terminal event before we
+		// hard-exit. Wait for it to drain to EOF rather than a blind fixed sleep (which
+		// could cut off a large final burst), but cap the wait: a stray grandchild can hold
+		// stdout open forever, and pod teardown must not block on that (#58).
+		cast(void) waitFlag(agent.readerDone, drainDeadline);
+		return code;
+	}
 }
 
 /// One spawned agent process: its stdout streamed line by line to `onLine`, its stderr

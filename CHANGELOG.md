@@ -6,6 +6,10 @@ the npm package versions.
 
 ## Unreleased
 
+### Fixed
+
+- **A run no longer fails because its agent CLI cannot continue the conversation it was handed.** A run with `resources.conversation.id` restores an archive and asks the CLI to resume it. Nothing records which vendor's CLI wrote the archive, so after an AgentDefinition's model moved from Gemini to Claude, `claude --resume <id>` found no session, printed `No conversation found with session ID` and exited `1` before its first turn, on every run that continued that conversation. An unreadable transcript or a missing archive ended the same way. The supervisor now holds back the output of a resuming agent until its CLI announces a session; when the agent exits non-zero without one, it logs what the agent printed under `[conversation]`, raises one `agent`/`running` lifecycle event with `tool: "conversation"` and `reason: "resume-failed"`, and runs the agent again without the resume, within the run deadline. The agent then works from its prompt alone: the earlier turns are lost, and the conversation saved under `pin` starts at this run. A realtime session is unchanged. See [Continuing a conversation](https://re-cinq.github.io/ai-agent-subsystem/concepts/agent-runtime/#continuing-a-conversation).
+
 ## v0.21.4
 
 ### Added

@@ -17,15 +17,19 @@ module app;
 //     event, and the agent's stderr reaches the pod log tagged
 //   - watched files are raised inline, or uploaded by reference to a local HTTP
 //     fixture with the event carrying size + digest
+//   - a conversation the agent CLI cannot resume (another vendor's, unreadable) costs
+//     the run its earlier turns, not its result: the agent is started fresh
 //   - realtime sessions take prompts over HTTP, on one stdin session or one process
 //     per turn, and end on idle, close, SIGTERM or the deadline
 //
 //   usage: ai-agent-itest <supervisor-bin> <mock-bin>
 
+import std.algorithm.iteration : filter;
 import std.algorithm.searching : any, canFind, count, startsWith;
+import std.array : array;
 import std.conv : to;
 import std.file : exists, mkdirRecurse, readText, remove, rmdirRecurse, tempDir, write;
-import std.path : buildPath;
+import std.path : buildPath, dirName;
 import std.process : execute, executeShell, pipeProcess, ProcessPipes, Redirect, wait;
 import std.socket;
 import std.stdio : stderr, writeln;
@@ -207,6 +211,10 @@ int main(string[] args)
 	conversationSaved();
 	conversationNotSaved();
 	sessionAnnounced();
+	conversationOfAnotherVendorStartsFresh();
+	conversationOfSameVendorResumes();
+	unusableConversationStartsFresh();
+	resumedAgentFailureIsNotRetried();
 	realtimeStdinTurns();
 	realtimeAuthAndClose();
 	realtimePerTurn();
@@ -842,6 +850,123 @@ private void conversationNotSaved()
 	auto r = run(["MOCK_LINES": "1"]);
     check("run completes (exit 0)", r.code == 0);
 	check("no save attempted", !r.err.canFind("[conversation]"));
+}
+
+/// A run asked to continue conversation `prev-1` and save as `new-2`, with the argv a
+/// Claude run gets, against a mock that resumes only a transcript it finds under
+/// `home`. `extra` is added to the mock's environment.
+private Result resumingRun(string home, string[string] extra = null)
+{
+	string[string] env = [
+		"HOME": home,
+		"AGENT_MODEL": "claude-sonnet-4-6",
+		"AGENT_CONVERSATION_ID": "prev-1",
+		"MOCK_RESUME_STATE": "1",
+		"MOCK_SESSION": "new-2",
+		"MOCK_ARGV": "1",
+		"MOCK_LINES": "1",
+	];
+	foreach (name, value; extra)
+		env[name] = value;
+	return drain(pipeProcess([
+			supervisor, "--", mock, "--print", "--resume", "prev-1", "--fork-session",
+			"--session-id", "new-2", "--", "the task"
+		], Redirect.stdout | Redirect.stderr, withSource(env)));
+}
+
+/// A fresh home directory for a resuming run, holding `content` at `relativePath`.
+private string resumeHome(string name, string relativePath, string content)
+{
+	const home = buildPath(tempDir, name);
+	if (home.exists)
+		rmdirRecurse(home);
+	const file = buildPath(home, relativePath);
+	mkdirRecurse(file.dirName);
+	write(file, content);
+	return home;
+}
+
+/// What a run that fell back to a fresh conversation must show: the agent ran once,
+/// without the resume, under the id it saves as, and one lifecycle line says why.
+private void checkStartedFresh(Result r)
+{
+	const argv = r.lines.filter!(l => l.canFind(`"argv":`)).array;
+
+	check("run completes (exit 0)", r.code == 0);
+	check("the agent ran once, fresh", argv.length == 1 && !argv[0].canFind("--resume")
+			&& !argv[0].canFind("--fork-session"));
+	check("the fresh run keeps its own session id and its prompt",
+		argv.length == 1 && argv[0].canFind(`"--session-id","new-2","--","the task"`));
+	check("the agent's output is streamed", payloadCount(r.lines) == 1);
+	check("one lifecycle line says the conversation was not resumed", r.lines.count!(
+			l => l.canFind(`"kind":"lifecycle"`) && l.canFind(`"phase":"agent"`)
+			&& l.canFind(`"status":"running"`) && l.canFind(`"tool":"conversation"`)
+			&& l.canFind(`"reason":"resume-failed"`)) == 1);
+	check("the refused attempt's result is not streamed", !emitted(r.lines, "error_during_execution"));
+	check("the agent phase starts once and ends succeeded",
+		r.lines.count!(l => l.canFind(`"status":"started"`)) == 1
+			&& r.lines[$ - 1].canFind(`"status":"succeeded"`));
+	check("the log names the conversation and the fresh start",
+		r.err.canFind("[conversation] prev-1 could not be continued")
+			&& r.err.canFind("starting a fresh conversation"));
+}
+
+/// The restored state was written by another vendor's CLI, so this CLI finds no
+/// session to resume. The run starts a fresh conversation instead of failing.
+private void conversationOfAnotherVendorStartsFresh()
+{
+	writeln("a conversation another vendor wrote starts fresh");
+	const home = resumeHome("itest-resume-other-vendor",
+		buildPath(".gemini", "tmp", "workspace", "chats", "session-1.json"), `{"messages":[]}`);
+	checkStartedFresh(resumingRun(home));
+	rmdirRecurse(home);
+}
+
+/// The restored state holds the session, so the run continues it as before.
+private void conversationOfSameVendorResumes()
+{
+	writeln("a conversation the same vendor wrote is resumed");
+	const home = resumeHome("itest-resume-same-vendor",
+		buildPath(".claude", "projects", "-workspace-target", "prev-1.jsonl"), `{"turn":"one"}`);
+	auto r = resumingRun(home);
+	const argv = r.lines.filter!(l => l.canFind(`"argv":`)).array;
+
+	check("run completes (exit 0)", r.code == 0);
+	check("the agent ran once, resuming", argv.length == 1
+			&& argv[0].canFind(`"--resume","prev-1","--fork-session","--session-id","new-2"`));
+	check("no fresh start is reported", !emitted(r.lines, "resume-failed")
+			&& !r.err.canFind("[conversation]"));
+	check("the session is announced before the agent's output",
+		countUntilContaining(r.lines, `"kind":"session","id":"new-2"`)
+			< countUntilContaining(r.lines, `"i":0`));
+	check("the agent's output is streamed", payloadCount(r.lines) == 1);
+	rmdirRecurse(home);
+}
+
+/// The restored transcript is there but not one the CLI can read. Same outcome as a
+/// missing one: a fresh conversation and a line saying so.
+private void unusableConversationStartsFresh()
+{
+	writeln("an unusable stored conversation starts fresh");
+	const home = resumeHome("itest-resume-unusable",
+		buildPath(".claude", "projects", "-workspace-target", "prev-1.jsonl"), "not a transcript");
+	checkStartedFresh(resumingRun(home));
+	rmdirRecurse(home);
+}
+
+/// An agent that resumed its conversation and then failed is not run again: only a
+/// CLI that never started a session is given the fresh start.
+private void resumedAgentFailureIsNotRetried()
+{
+	writeln("a resumed agent that fails is not run again");
+	const home = resumeHome("itest-resume-fails-later",
+		buildPath(".claude", "projects", "-workspace-target", "prev-1.jsonl"), `{"turn":"one"}`);
+	auto r = resumingRun(home, ["MOCK_EXIT": "3"]);
+
+	check("exit 3", r.code == 3);
+	check("the agent ran once", r.lines.count!(l => l.canFind(`"argv":`)) == 1);
+	check("no fresh start is reported", !emitted(r.lines, "resume-failed"));
+	rmdirRecurse(home);
 }
 
 /// One HTTP request as the fixture received it.

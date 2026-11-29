@@ -35,6 +35,12 @@ final class ExecAgent : Agent
 		return "";
 	}
 
+	/// Nothing is ever resumed, so there is nothing to take out.
+	override string[] freshCommand(const string[] argv) const @safe
+	{
+		return argv.dup;
+	}
+
 	override string[] command(in AgentDefinitionSpec recipe, string renderedPrompt,
 		in ConversationArgs conv) const @safe
 	{
@@ -91,4 +97,10 @@ version (unittest) import vibe.data.json : parseJsonString;
 	// No verified continuity support: an empty stateDir is how an adapter says so,
 	// rather than silently starting fresh while appearing to resume.
 	(new ExecAgent).stateDir.should.equal("");
+}
+
+@safe unittest
+{
+	// Nothing is resumed, so the fresh argv is the argv.
+	(new ExecAgent).freshCommand(["tool", "--resume", "x"]).should.equal(["tool", "--resume", "x"]);
 }

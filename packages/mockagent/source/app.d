@@ -14,6 +14,11 @@ module app;
 //               the stderr pipe buffer, which blocks the supervisor's write unless the
 //               reader drains stderr concurrently with stdout
 //   MOCK_SESSION a session id announced first, as Claude's `system/init` event does
+//   MOCK_RESUME_STATE "1" makes `--resume <id>` among the arguments behave as Claude's does:
+//               unless `$HOME/.claude/projects/*/<id>.jsonl` holds a JSON line, write
+//               `No conversation found with session ID: <id>` to stderr, emit the error
+//               `result` event and exit 1, before anything else is emitted
+//   MOCK_ARGV   "1" emits `{"argv":[…]}` with the mock's own arguments after the session
 //   MOCK_MODE   "emit" (default) | "signal" | "crash" | "orphan" | "linger" | "wedge"
 //                 signal: emit `{"started":1}`, wait for SIGTERM/SIGINT, then
 //                         emit `{"signal":N}` and exit MOCK_EXIT
@@ -85,9 +90,15 @@ int main(string[] args)
 		stderr.flush();
 	}
 
+	if (environment.get("MOCK_RESUME_STATE", "") == "1" && refusesResume(args))
+		return 1;
+
 	const session = environment.get("MOCK_SESSION", "");
 	if (session.length && mode != "chat" && mode != "turn")
 		emit(`{"type":"system","subtype":"init","session_id":"` ~ session ~ `"}`);
+
+	if (environment.get("MOCK_ARGV", "") == "1")
+		emit(`{"argv":` ~ jsonStrings(args[1 .. $]) ~ `}`);
 
 	foreach (i; 0 .. lines)
 		emit(`{"i":` ~ i.to!string ~ `}`);
@@ -138,6 +149,33 @@ int main(string[] args)
 	}
 
 	return code;
+}
+
+/// True, after answering as Claude does, when `args` ask to resume a session whose
+/// transcript is not under `$HOME/.claude/projects`: nothing but the error `result` is
+/// emitted, and the caller exits 1.
+private bool refusesResume(string[] args)
+{
+	import std.algorithm.searching : countUntil, startsWith;
+	import std.file : dirEntries, exists, readText, SpanMode;
+	import std.path : baseName, buildPath;
+	import std.string : strip;
+
+	const at = args.countUntil("--resume");
+	if (at < 0 || at + 1 >= args.length)
+		return false;
+	const id = args[at + 1];
+	const projects = buildPath(environment.get("HOME", ""), ".claude", "projects");
+	if (projects.exists)
+		foreach (entry; dirEntries(projects, SpanMode.depth))
+			if (entry.name.baseName == id ~ ".jsonl" && readText(entry.name).strip.startsWith("{"))
+				return false;
+
+	stderr.writeln("No conversation found with session ID: " ~ id);
+	stderr.flush();
+	emit(`{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,`
+			~ `"errors":["No conversation found with session ID: ` ~ id ~ `"]}`);
+	return true;
 }
 
 /// The `chat` mode: answer each stream-json user line on stdin until EOF.
