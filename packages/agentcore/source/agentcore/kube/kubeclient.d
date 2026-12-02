@@ -48,6 +48,10 @@ interface KubeClient
 	/// creation is idempotent so a re-reconcile is safe.
 	void createJob(string ns, Json job);
 
+	/// Create the run's PodDisruptionBudget. An already-existing one (HTTP 409) is not
+	/// an error, for the same re-reconcile reason as `createJob`.
+	void createPodDisruptionBudget(string ns, Json budget);
+
 	/// The terminal/running outcome of a previously created Job.
 	JobOutcome jobOutcome(string ns, string jobName);
 

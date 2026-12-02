@@ -172,6 +172,12 @@ final class HttpKubeClient : KubeClient, LeaseClient, AgentInformerClient, Model
 			recordJobCreated();
 	}
 
+	override void createPodDisruptionBudget(string ns, Json budget)
+	{
+		send(HTTPMethod.POST, config.apiBase ~ "/apis/policy/v1/namespaces/" ~ ns ~ "/poddisruptionbudgets",
+			budget, "application/json", [201, 409]);
+	}
+
 	override JobOutcome jobOutcome(string ns, string jobName)
 	{
 		return parseJobOutcome(getJson(jobUrl(ns, jobName), "Job " ~ jobName));

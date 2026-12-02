@@ -7,7 +7,8 @@ import agentcore.crds.agent_definition_spec : AgentDefinitionSpec, batchViolatio
 import agentcore.crds.station : Station;
 import agentcore.reconcile.concurrency : effectiveMaxRuns, oldestRunningRun, stationAtCapacity;
 import agentcore.kube.jobs : jobNameFor, safeName;
-import agentcore.kube.jobspec : buildJob, labelAgentDefinition, labelStation, runRecipe, templateViolation;
+import agentcore.kube.jobspec : buildJob, buildRunDisruptionBudget, labelAgentDefinition, labelStation, runRecipe,
+	templateViolation;
 import agentcore.batch.provider : batchCleanupFinalizer, batchSettleMinutes, maxBatchCleanupAttempts, BatchNotSettled,
 	BatchPoll, BatchProvider, BatchProviderFor, BatchRequest, BatchState, batchModel, batchVendor;
 import agentcore.batch.translate : batchCliEvents;
@@ -234,13 +235,16 @@ private struct AgentReconcile
 			effectiveMaxRuns(station.spec.concurrencyPolicy, station.spec.maxConcurrentRuns));
 	}
 
-	/// Create the run Job and record it. Only a Pending Agent's start adds a run to the
-	/// Station; a batch Agent falling back to a Job already counts as Running.
+	/// Create the run's disruption budget and Job, and record it. The budget goes first so
+	/// the pod is covered from the moment it is scheduled. Only a Pending Agent's start
+	/// adds a run to the Station; a batch Agent falling back to a Job already counts as Running.
 	private ReconcileEffect startJob(Decision decision, string preempted)
 	{
 		const token = definition.spec.execution == Execution.realtime
 			? runToken(realtimeConfig.signingKey, agent.metadata.uid) : "";
-		client.createJob(ns, buildJob(agent, station, definition, agentImage, token));
+		auto job = buildJob(agent, station, definition, agentImage, token);
+		client.createPodDisruptionBudget(ns, buildRunDisruptionBudget(agent));
+		client.createJob(ns, job);
 		patch(statusPatch(decision, jobNameFor(agent.metadata.name), now, agent.metadata.resourceVersion));
 		return ReconcileEffect(agent.status.phase == Phase.pending, preempted, decision);
 	}
@@ -690,6 +694,7 @@ version (unittest)
 		string[string] secrets; /// "<secret>/<key>" -> value
 
 		Json[] createdJobs;
+		Json[] createdBudgets;
 		Json[] statusPatches;
 		string[] patchedNames;
 		Json[] agentPatches;
@@ -711,6 +716,11 @@ version (unittest)
 		override void createJob(string ns, Json job)
 		{
 			createdJobs ~= job;
+		}
+
+		override void createPodDisruptionBudget(string ns, Json budget)
+		{
+			createdBudgets ~= budget;
 		}
 
 		override JobOutcome jobOutcome(string ns, string jobName)
@@ -936,9 +946,11 @@ unittest
 	client.definition.spec.model = "claude-sonnet-4-6";
 	client.definition.spec.prompt = "Fix it";
 
-	reconcileAgent(client, "ai-agents", pendingAgent("run-1", "stn"), "img", "2026-06-22T12:00:00Z", null);
+	auto agent = pendingAgent("run-1", "stn");
+	reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T12:00:00Z", null);
 
 	client.createdJobs.length.should.equal(1);
+	client.createdBudgets.should.equal([buildRunDisruptionBudget(agent)]);
 	client.patchedNames.should.equal(["run-1"]);
 	client.statusPatches[0]["status"]["phase"].get!string.should.equal("Running");
 	client.statusPatches[0]["status"]["jobName"].get!string.should.equal("agent-job-run-1");
