@@ -172,6 +172,12 @@ final class HttpKubeClient : KubeClient, LeaseClient, AgentInformerClient, Model
 			recordJobCreated();
 	}
 
+	override void createPodDisruptionBudget(string ns, Json budget)
+	{
+		send(HTTPMethod.POST, config.apiBase ~ "/apis/policy/v1/namespaces/" ~ ns ~ "/poddisruptionbudgets",
+			budget, "application/json", [201, 409]);
+	}
+
 	override JobOutcome jobOutcome(string ns, string jobName)
 	{
 		return parseJobOutcome(getJson(jobUrl(ns, jobName), "Job " ~ jobName));
@@ -760,6 +766,38 @@ unittest // patchAgent sends the finalizer patch as application/json-patch+json 
 
 	received.should.equal("PATCH /apis/agents.re-cinq.com/v1beta1/namespaces/ai-agents/agents/run-1 "
 		~ `application/json-patch+json [{"op":"remove","path":"/metadata/finalizers/0"}]`);
+}
+
+unittest // createPodDisruptionBudget POSTs to the policy/v1 path, takes 409 as already created, and throws on 403
+{
+	import std.exception : collectExceptionMsg;
+	import vibe.http.server : HTTPServerRequest, HTTPServerResponse, HTTPServerSettings, listenHTTP;
+	import vibe.stream.operations : readAllUTF8;
+
+	string[] received;
+	int status = 409;
+	auto settings = new HTTPServerSettings;
+	settings.port = 0;
+	settings.bindAddresses = ["127.0.0.1"];
+	auto listener = listenHTTP(settings, (scope HTTPServerRequest req, scope HTTPServerResponse res) {
+		received ~= req.method.httpMethodString ~ " " ~ req.requestURI ~ " " ~ req.bodyReader.readAllUTF8;
+		res.statusCode = status;
+		res.writeBody("{}", "application/json");
+	});
+	scope (exit)
+		listener.stopListening();
+	const apiBase = "http://127.0.0.1:" ~ listener.bindAddresses[0].port.to!string;
+	auto client = new HttpKubeClient(ClusterConfig(apiBase, "tok", "", "", "ai-agents"));
+	const budget = parseJsonString(`{"kind":"PodDisruptionBudget"}`);
+
+	client.createPodDisruptionBudget("ai-agents", budget);
+	status = 403;
+	const forbidden = collectExceptionMsg(client.createPodDisruptionBudget("ai-agents", budget));
+
+	received.should.equal([
+		`POST /apis/policy/v1/namespaces/ai-agents/poddisruptionbudgets {"kind":"PodDisruptionBudget"}`,
+		`POST /apis/policy/v1/namespaces/ai-agents/poddisruptionbudgets {"kind":"PodDisruptionBudget"}`]);
+	forbidden.should.equal(apiBase ~ "/apis/policy/v1/namespaces/ai-agents/poddisruptionbudgets: unexpected status 403");
 }
 
 unittest // applyModelCatalog server-side applies the default ModelCatalog, then its status

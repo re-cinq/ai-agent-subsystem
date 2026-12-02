@@ -68,11 +68,6 @@ enum componentJob = "job";
 /// such pods, and the realtime NetworkPolicy admits the controller only to them.
 enum labelExecution = "agents.re-cinq.com/execution";
 
-/// Tells the cluster autoscaler not to evict a run pod when consolidating nodes.
-/// Runs are one-shot Jobs (`backoffLimit` 0): a scale-down eviction mid-run fails
-/// the whole attempt with `BackoffLimitExceeded` and no agent output.
-enum safeToEvictAnnotation = "cluster-autoscaler.kubernetes.io/safe-to-evict";
-
 /// How long a finished Job (and its pod) lingers before the TTL-after-finished GC
 /// removes it. The controller reads the pod's exit code + captured stdout back into
 /// the Agent status on the terminal transition, so this is the window it has to
@@ -373,11 +368,8 @@ private Json deepCopy(Json value)
 	return parseJsonString(value.toString());
 }
 
-/// Merge the run labels and annotations into the pod template's metadata, preserving
-/// anything the Station's template already carries (ours win on the run keys). A run
-/// is one-shot (`backoffLimit` 0), so the safe-to-evict annotation keeps the cluster
-/// autoscaler from consolidating a node out from under a live run — an eviction would
-/// fail the whole attempt.
+/// Merge the run labels into the pod template's metadata, preserving anything the
+/// Station's template already carries (ours win on the run keys).
 private Json withRunMetadata(Json template_, Agent agent, Station station)
 {
 	auto pod = template_;
@@ -390,12 +382,42 @@ private Json withRunMetadata(Json template_, Agent agent, Station station)
 	labels[labelStation] = safeName(station.metadata.name);
 	labels[labelAgentDefinition] = safeName(station.spec.agentDefRef);
 	meta["labels"] = labels;
-	Json annotations = ("annotations" in meta && meta["annotations"].type == Json.Type.object)
-		? meta["annotations"] : Json.emptyObject;
-	annotations[safeToEvictAnnotation] = Json("false");
-	meta["annotations"] = annotations;
 	pod["metadata"] = meta;
 	return pod;
+}
+
+/**
+ * The PodDisruptionBudget that keeps evictions off a live run's pod. A run is one-shot
+ * (`backoffLimit` 0), so a cluster-autoscaler scale-down or a node upgrade that evicts
+ * it mid-run fails the whole attempt with `BackoffLimitExceeded` and no output.
+ *
+ * Not the `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"` annotation: on GKE
+ * Autopilot that also makes the pod an extended-duration pod, which gets a node of its
+ * own, so every run started and drained a node.
+ *
+ * `minAvailable: 1` and not `maxUnavailable: 0`: a Job has no scale subresource, and
+ * Kubernetes accepts only an integer `minAvailable` for such pods. It shares the Job's
+ * name and Agent owner, so pruning the Agent removes it.
+ */
+Json buildRunDisruptionBudget(Agent agent)
+{
+	Json[string] matchLabels;
+	matchLabels[labelComponent] = Json(componentJob);
+	matchLabels[labelAgent] = Json(safeName(agent.metadata.name));
+
+	Json[string] selector;
+	selector["matchLabels"] = Json(matchLabels);
+
+	Json[string] spec;
+	spec["minAvailable"] = Json(1);
+	spec["selector"] = Json(selector);
+
+	Json[string] budget;
+	budget["apiVersion"] = Json("policy/v1");
+	budget["kind"] = Json("PodDisruptionBudget");
+	budget["metadata"] = jobMeta(agent);
+	budget["spec"] = Json(spec);
+	return Json(budget);
 }
 
 private Json jobMeta(Agent agent)
@@ -1358,36 +1380,82 @@ unittest
 	labels["agents.re-cinq.com/agent-definition"].get!string.should.equal(station.spec.agentDefRef);
 }
 
-unittest
+unittest // run bug-fixer-run-1 gets a minAvailable 1 budget on its own pod, named and owned like its Job
 {
-	// A run is one-shot (backoffLimit 0), so a cluster-autoscaler scale-down that
-	// evicts the pod mid-run kills the whole attempt. The safe-to-evict annotation
-	// tells the autoscaler to consolidate around live runs instead.
 	Agent agent;
 	Station station;
 	AgentDefinition definition;
 	fixtures(agent, station, definition);
 
-	auto annotations = buildJob(agent, station, definition, "img")["spec"]["template"]["metadata"]["annotations"];
-	annotations["cluster-autoscaler.kubernetes.io/safe-to-evict"].get!string.should.equal("false");
+	buildRunDisruptionBudget(agent).should.equal(parseJsonString(`{
+		"apiVersion": "policy/v1",
+		"kind": "PodDisruptionBudget",
+		"metadata": {
+			"name": "agent-job-bug-fixer-run-1",
+			"namespace": "ai-agents",
+			"ownerReferences": [{"apiVersion": "agents.re-cinq.com/v1beta1", "kind": "Agent",
+				"name": "bug-fixer-run-1", "uid": "uid-123", "controller": true, "blockOwnerDeletion": true}]
+		},
+		"spec": {
+			"minAvailable": 1,
+			"selector": {"matchLabels": {"agents.re-cinq.com/component": "job",
+				"agents.re-cinq.com/agent": "bug-fixer-run-1"}}
+		}
+	}`));
 }
 
-unittest
+unittest // the budget selects exactly the labels buildJob puts on the run pod
 {
-	// Station-supplied pod annotations survive the merge; the run's safe-to-evict
-	// stamp wins on its own key.
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+
+	auto podLabels = buildJob(agent, station, definition, "img")["spec"]["template"]["metadata"]["labels"];
+	foreach (key, value; buildRunDisruptionBudget(agent)["spec"]["selector"]["matchLabels"].get!(Json[string]))
+		podLabels[key].should.equal(value);
+}
+
+unittest // two 70-char run names sharing 63 chars each get a budget selecting their own pod's agent label, not the other's
+{
+	import std.array : replicate;
+
+	Agent first;
+	Station station;
+	AgentDefinition definition;
+	fixtures(first, station, definition);
+	auto second = first;
+	first.metadata.name = "r".replicate(63) ~ "-first0";
+	second.metadata.name = "r".replicate(63) ~ "-second";
+
+	string selected(Agent agent)
+	{
+		return buildRunDisruptionBudget(agent)["spec"]["selector"]["matchLabels"]["agents.re-cinq.com/agent"].get!string;
+	}
+
+	string podLabel(Agent agent)
+	{
+		return buildJob(agent, station, definition, "img")["spec"]["template"]["metadata"]["labels"]
+			["agents.re-cinq.com/agent"].get!string;
+	}
+
+	[selected(first), selected(second)].should.equal([podLabel(first), podLabel(second)]);
+	selected(first).should.not.equal(selected(second));
+	selected(first).length.should.be.lessThan(64);
+}
+
+unittest // a Station's pod annotations reach the run pod unchanged, with no safe-to-evict added
+{
 	Agent agent;
 	Station station;
 	AgentDefinition definition;
 	fixtures(agent, station, definition);
 	station.spec.template_ = parseJsonString(
-		`{"metadata":{"annotations":{"example.com/keep":"yes",`
-		~ `"cluster-autoscaler.kubernetes.io/safe-to-evict":"true"}},`
+		`{"metadata":{"annotations":{"example.com/keep":"yes"}},`
 		~ `"spec":{"containers":[{"name":"agent","image":"node:22"}]}}`);
 
-	auto annotations = buildJob(agent, station, definition, "img")["spec"]["template"]["metadata"]["annotations"];
-	annotations["example.com/keep"].get!string.should.equal("yes");
-	annotations["cluster-autoscaler.kubernetes.io/safe-to-evict"].get!string.should.equal("false");
+	buildJob(agent, station, definition, "img")["spec"]["template"]["metadata"]["annotations"]
+		.should.equal(parseJsonString(`{"example.com/keep":"yes"}`));
 }
 
 unittest

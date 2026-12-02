@@ -6,6 +6,10 @@ the npm package versions.
 
 ## Unreleased
 
+### Fixed
+
+- **Runs share nodes again on GKE Autopilot.** Run pods carried `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"` (#168) so a scale-down could not kill a live run. On Autopilot that annotation also makes the pod an extended-duration pod, which gets a node of its own: every run started a node and drained it, about 385 nodes a day on re:cinq's cluster, and their system pods' metrics drove that cluster's Prometheus out of memory. The controller now creates a PodDisruptionBudget for each run instead (`minAvailable: 1`, selecting that run's pod, named and owned like its Job), which keeps scale-downs and node upgrades off a live run without asking for a dedicated node. The controller's Role gains `create` on `policy/poddisruptionbudgets`; a cluster installed from `deploy/rbac` or the chart picks it up on upgrade.
+
 ## v0.21.5
 
 ### Fixed

@@ -688,6 +688,10 @@ version (unittest)
 				flipLeaderOnCreate.isLeader = false;
 		}
 
+		void createPodDisruptionBudget(string ns, Json budget)
+		{
+		}
+
 		JobOutcome jobOutcome(string ns, string jobName)
 		{
 			return JobOutcome.init;
