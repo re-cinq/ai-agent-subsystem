@@ -1529,7 +1529,7 @@ unittest // batch whose poll throws before its timeout stays Running with no pat
 	client.statusPatches.length.should.equal(0);
 }
 
-unittest // timed-out batch with onTimeout fallback cancels msgbatch_1, creates the buildJob Job and patches batchFallback true
+unittest // timed-out batch with onTimeout fallback cancels msgbatch_1, creates the run's budget and buildJob Job and patches batchFallback true
 {
 	import agentcore.crds.enums : BatchTimeoutAction;
 
@@ -1543,6 +1543,7 @@ unittest // timed-out batch with onTimeout fallback cancels msgbatch_1, creates 
 	reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T13:00:00Z", null, BatchConfig(&providers.make));
 
 	providers.provider.cancelled.should.equal(["msgbatch_1"]);
+	client.createdBudgets.should.equal([buildRunDisruptionBudget(agent)]);
 	client.createdJobs.should.equal([buildJob(agent, client.station, client.definition, "img")]);
 	client.statusPatches.should.equal([parseJsonString(`{"status":{"phase":"Running","batchFallback":true,
 		"jobName":"agent-job-run-b","startedAt":"2026-06-22T13:00:00Z"}}`)]);

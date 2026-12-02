@@ -1416,6 +1416,34 @@ unittest // the budget selects exactly the labels buildJob puts on the run pod
 		podLabels[key].should.equal(value);
 }
 
+unittest // two 70-char run names sharing 63 chars each get a budget selecting their own pod's agent label, not the other's
+{
+	import std.array : replicate;
+
+	Agent first;
+	Station station;
+	AgentDefinition definition;
+	fixtures(first, station, definition);
+	auto second = first;
+	first.metadata.name = "r".replicate(63) ~ "-first0";
+	second.metadata.name = "r".replicate(63) ~ "-second";
+
+	string selected(Agent agent)
+	{
+		return buildRunDisruptionBudget(agent)["spec"]["selector"]["matchLabels"]["agents.re-cinq.com/agent"].get!string;
+	}
+
+	string podLabel(Agent agent)
+	{
+		return buildJob(agent, station, definition, "img")["spec"]["template"]["metadata"]["labels"]
+			["agents.re-cinq.com/agent"].get!string;
+	}
+
+	[selected(first), selected(second)].should.equal([podLabel(first), podLabel(second)]);
+	selected(first).should.not.equal(selected(second));
+	selected(first).length.should.be.lessThan(64);
+}
+
 unittest // a Station's pod annotations reach the run pod unchanged, with no safe-to-evict added
 {
 	Agent agent;
