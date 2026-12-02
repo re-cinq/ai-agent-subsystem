@@ -691,6 +691,7 @@ version (unittest)
 		string podNameValue;
 		PodResult podResultValue;
 		bool podReadThrows; /// simulate the pod being GC'd between podNameForJob and podResult
+		bool budgetFails; /// simulate a controller Role without create on poddisruptionbudgets
 		string[string] secrets; /// "<secret>/<key>" -> value
 
 		Json[] createdJobs;
@@ -720,6 +721,7 @@ version (unittest)
 
 		override void createPodDisruptionBudget(string ns, Json budget)
 		{
+			enforce(!budgetFails, "poddisruptionbudgets: unexpected status 403");
 			createdBudgets ~= budget;
 		}
 
@@ -955,6 +957,24 @@ unittest
 	client.statusPatches[0]["status"]["phase"].get!string.should.equal("Running");
 	client.statusPatches[0]["status"]["jobName"].get!string.should.equal("agent-job-run-1");
 	client.statusPatches[0]["status"]["startedAt"].get!string.should.equal("2026-06-22T12:00:00Z");
+}
+
+unittest // a 403 on the budget create throws it, and Pending run-1 gets no Job and no status patch
+{
+	import std.exception : collectExceptionMsg;
+
+	auto client = new FakeKubeClient;
+	client.budgetFails = true;
+	client.station.metadata.name = "stn";
+	client.station.spec.agentDefRef = "def";
+	client.station.spec.template_ = parseJsonString(
+		`{"spec":{"containers":[{"name":"agent","image":"node:22"}]}}`);
+	client.definition.spec.model = "claude-sonnet-4-6";
+	client.definition.spec.prompt = "Fix it";
+
+	collectExceptionMsg(reconcileAgent(client, "ai-agents", pendingAgent("run-1", "stn"), "img",
+		"2026-06-22T12:00:00Z", null)).should.equal("poddisruptionbudgets: unexpected status 403");
+	[client.createdJobs.length, client.statusPatches.length].should.equal([0, 0]);
 }
 
 unittest
