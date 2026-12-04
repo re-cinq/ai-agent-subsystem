@@ -125,11 +125,12 @@ mkdir -p "$HOME/.codex"
 config="$HOME/.codex/config.toml"
 if [ -f "$config" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
+    line="${line#"${line%%[![:space:]]*}"}"
     case "$line" in
       '[model_providers.` ~ foundryProvider ~ `]') found=1; in_table=1 ;;
       '['*) in_table= ;;
       "$header_line") [ -z "$in_table" ] || found_header=1 ;;
-      env_key*) [ -z "$in_table" ] || found_env_key=1 ;;
+      'env_key='*|'env_key '*|'env_key	'*) [ -z "$in_table" ] || found_env_key=1 ;;
     esac
   done < "$config"
   if [ -n "$found" ]; then
@@ -406,6 +407,15 @@ unittest // an AZURE_OPENAI_API_KEY_HEADER that is not a header name fails the s
 	result.status.should.not.equal(0);
 	result.output.strip.should.equal("AZURE_OPENAI_API_KEY_HEADER in agent-secrets is not an HTTP header name");
 	buildPath(box.home, ".codex", "config.toml").exists.should.equal(false);
+
+	// A trailing newline, which the ModelCatalog refuses too.
+	const newline = [
+		"AGENT_PROVIDER": "foundry",
+		"AZURE_OPENAI_BASE_URL": "https://gateway.example.com/openai/v1",
+		"AZURE_OPENAI_API_KEY_HEADER": "x-api-key\n",
+	];
+	runIn(box, (new CodexSetup).providerSteps[0], newline.dup).status.should.not.equal(0);
+	buildPath(box.home, ".codex", "config.toml").exists.should.equal(false);
 }
 
 unittest // with AZURE_OPENAI_API_KEY_HEADER a second run leaves the config as the first wrote it, and a foundry table that came without the header fails the step and stays as it was
@@ -448,6 +458,16 @@ unittest // with AZURE_OPENAI_API_KEY_HEADER a second run leaves the config as t
 		again.status.should.not.equal(0);
 		again.output.strip.should.equal(message);
 	}
+
+	// An indented env_key is still foundry's.
+	write(config, "[model_providers.foundry]\n  env_http_headers = { \"x-api-key\" = \"AZURE_OPENAI_API_KEY\" }\n"
+		~ "  env_key = \"AZURE_OPENAI_API_KEY\"\n");
+	runIn(box, step, podEnv.dup).status.should.not.equal(0);
+
+	// An indented table with the header and env_key_instructions, which is not env_key, is accepted.
+	write(config, "  [model_providers.foundry]\n  env_http_headers = { \"x-api-key\" = \"AZURE_OPENAI_API_KEY\" }\n"
+		~ "  env_key_instructions = \"none\"\n");
+	runIn(box, step, podEnv.dup).status.should.equal(0);
 
 	// env_key under another table does not concern foundry's.
 	write(config, "[model_providers.foundry]\nbase_url = \"https://other.example.com\"\n"

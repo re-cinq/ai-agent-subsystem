@@ -365,20 +365,26 @@ unittest // an AZURE_OPENAI_API_KEY_HEADER with a trailing newline, which the ru
 		"the API key header in agent-secrets is not an HTTP header name");
 }
 
-unittest // an empty AZURE_OPENAI_API_KEY_HEADER keeps the probe's key in api-key
+unittest // an empty AZURE_OPENAI_API_KEY_HEADER, and an absent one, keep the probe's key in api-key
 {
-	auto client = new FakeCatalogClient([definitionOf("gpt-5.1-codex")], [
-		"AGENT_PROVIDER": "foundry",
-		"AZURE_OPENAI_BASE_URL": "https://my-foundry.openai.azure.com/openai/v1",
-		"AZURE_OPENAI_API_KEY": "codex-key",
-		"AZURE_OPENAI_API_KEY_HEADER": "",
-	]);
 	string[] keysSent;
 
-	refreshModelCatalog(client, "ai-agents", (request) {
-		keysSent ~= request.headers.get("api-key", "none");
-		return HttpResponse(200, `{"id":"ok"}`);
-	}, "2026-12-04T09:00:00Z");
+	foreach (extra; [["AZURE_OPENAI_API_KEY_HEADER": ""], null])
+	{
+		string[string] secrets = [
+			"AGENT_PROVIDER": "foundry",
+			"AZURE_OPENAI_BASE_URL": "https://my-foundry.openai.azure.com/openai/v1",
+			"AZURE_OPENAI_API_KEY": "codex-key",
+		];
+		foreach (name, value; extra)
+			secrets[name] = value;
+		auto client = new FakeCatalogClient([definitionOf("gpt-5.1-codex")], secrets);
 
-	keysSent.should.equal(["codex-key"]);
+		refreshModelCatalog(client, "ai-agents", (request) {
+			keysSent ~= request.headers.get("api-key", "none");
+			return HttpResponse(200, `{"id":"ok"}`);
+		}, "2026-12-04T09:00:00Z");
+	}
+
+	keysSent.should.equal(["codex-key", "codex-key"]);
 }
