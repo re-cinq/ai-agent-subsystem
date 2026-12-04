@@ -9,6 +9,9 @@ import agentcore.crds.mcp_server : McpServer, envCredentials, headerCredentials,
 /// holding its API key. The init's provider step (`CodexSetup`) names them too.
 package(agentcore.vendors.codex) enum foundryBaseUrlKey = "AZURE_OPENAI_BASE_URL";
 package(agentcore.vendors.codex) enum foundryApiKeyKey = "AZURE_OPENAI_API_KEY";
+/// The agent-secrets key naming the header Codex sends that API key in, for a gateway that
+/// refuses `Authorization: Bearer`. The init's provider step reads it too.
+package(agentcore.vendors.codex) enum foundryApiKeyHeaderKey = "AZURE_OPENAI_API_KEY_HEADER";
 
 /// OpenAI Codex CLI adapter: `codex exec --json …`. Codex governs tool access
 /// through its sandbox/approval model rather than per-tool flags, so the recipe's
@@ -34,6 +37,11 @@ final class CodexAgent : Agent, AgentSecretAliases, AgentProviderSwitch
 	string[] providerSecrets() const @safe
 	{
 		return [foundryBaseUrlKey, foundryApiKeyKey];
+	}
+
+	string keyHeaderSecret() const @safe
+	{
+		return foundryApiKeyHeaderKey;
 	}
 
 	string vendorKey() const @safe

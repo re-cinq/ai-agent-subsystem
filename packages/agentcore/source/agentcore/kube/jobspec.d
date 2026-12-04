@@ -819,7 +819,7 @@ private string[string] vendorSecretAliases(const Object vendor) @safe
 	return withAliases is null ? null : withAliases.secretAliases;
 }
 
-/// The agent-secrets keys a vendor offers a pod: `secrets` for another provider, and its own `vendorKey`.
+/// The agent-secrets keys a vendor offers a pod: `secrets` for another provider, its key header included, and its own `vendorKey`.
 private struct ProviderSecretKeys
 {
 	string[] secrets;
@@ -831,7 +831,7 @@ private ProviderSecretKeys vendorProviderSecrets(const Object vendor) @safe
 {
 	auto withProvider = cast(const AgentProviderSwitch) vendor;
 	return withProvider is null ? ProviderSecretKeys.init
-		: ProviderSecretKeys(withProvider.providerSecrets, withProvider.vendorKey);
+		: ProviderSecretKeys(withProvider.providerSecrets ~ withProvider.keyHeaderSecret, withProvider.vendorKey);
 }
 
 /// Whether the recipe sets `name` itself, as an env variable or a secret.
@@ -2195,7 +2195,7 @@ unittest
 	isReservedEnvName("ANTHROPIC_API_KEY").should.equal(false);
 }
 
-unittest // a claude-sonnet-4-6 run with no secrets gets optional refs for AGENT_PROVIDER and the two ANTHROPIC_FOUNDRY entries only
+unittest // a claude-sonnet-4-6 run with no secrets gets optional refs for AGENT_PROVIDER and the three ANTHROPIC_FOUNDRY entries only
 {
 	Agent agent;
 	Station station;
@@ -2207,6 +2207,7 @@ unittest // a claude-sonnet-4-6 run with no secrets gets optional refs for AGENT
 	optionalSecretRefs(agentContainer(buildJob(agent, station, definition, "img"))).should.equal([
 		"AGENT_PROVIDER=AGENT_PROVIDER",
 		"ANTHROPIC_FOUNDRY_API_KEY=ANTHROPIC_FOUNDRY_API_KEY",
+		"ANTHROPIC_FOUNDRY_API_KEY_HEADER=ANTHROPIC_FOUNDRY_API_KEY_HEADER",
 		"ANTHROPIC_FOUNDRY_BASE_URL=ANTHROPIC_FOUNDRY_BASE_URL",
 	]);
 }
@@ -2224,11 +2225,12 @@ unittest // a claude-sonnet-4-6 run with secret ANTHROPIC_API_KEY=anthropic-key 
 		"AGENT_PROVIDER=AGENT_PROVIDER",
 		"ANTHROPIC_API_KEY=anthropic-key",
 		"ANTHROPIC_FOUNDRY_API_KEY=ANTHROPIC_FOUNDRY_API_KEY",
+		"ANTHROPIC_FOUNDRY_API_KEY_HEADER=ANTHROPIC_FOUNDRY_API_KEY_HEADER",
 		"ANTHROPIC_FOUNDRY_BASE_URL=ANTHROPIC_FOUNDRY_BASE_URL",
 	]);
 }
 
-unittest // a gpt-5-codex run with no secrets gets optional refs for AGENT_PROVIDER and AZURE_OPENAI_BASE_URL and AZURE_OPENAI_API_KEY only
+unittest // a gpt-5-codex run with no secrets gets optional refs for AGENT_PROVIDER and AZURE_OPENAI_BASE_URL, AZURE_OPENAI_API_KEY and AZURE_OPENAI_API_KEY_HEADER only
 {
 	Agent agent;
 	Station station;
@@ -2240,6 +2242,7 @@ unittest // a gpt-5-codex run with no secrets gets optional refs for AGENT_PROVI
 	optionalSecretRefs(agentContainer(buildJob(agent, station, definition, "img"))).should.equal([
 		"AGENT_PROVIDER=AGENT_PROVIDER",
 		"AZURE_OPENAI_API_KEY=AZURE_OPENAI_API_KEY",
+		"AZURE_OPENAI_API_KEY_HEADER=AZURE_OPENAI_API_KEY_HEADER",
 		"AZURE_OPENAI_BASE_URL=AZURE_OPENAI_BASE_URL",
 	]);
 }
@@ -2256,6 +2259,7 @@ unittest // a gpt-5-codex run with secret OPENAI_API_KEY=openai-key has optional
 	optionalSecretRefs(agentContainer(buildJob(agent, station, definition, "img"))).should.equal([
 		"AGENT_PROVIDER=AGENT_PROVIDER",
 		"AZURE_OPENAI_API_KEY=AZURE_OPENAI_API_KEY",
+		"AZURE_OPENAI_API_KEY_HEADER=AZURE_OPENAI_API_KEY_HEADER",
 		"AZURE_OPENAI_BASE_URL=AZURE_OPENAI_BASE_URL",
 		"CODEX_API_KEY=openai-key",
 		"OPENAI_API_KEY=openai-key",
@@ -2290,6 +2294,7 @@ unittest // a claude-sonnet-4-6 run with secrets ANTHROPIC_API_KEY=anthropic-key
 		"AGENT_PROVIDER=AGENT_PROVIDER",
 		"ANTHROPIC_API_KEY=anthropic-key",
 		"ANTHROPIC_FOUNDRY_API_KEY=ANTHROPIC_FOUNDRY_API_KEY",
+		"ANTHROPIC_FOUNDRY_API_KEY_HEADER=ANTHROPIC_FOUNDRY_API_KEY_HEADER",
 		"ANTHROPIC_FOUNDRY_BASE_URL=ANTHROPIC_FOUNDRY_BASE_URL",
 	]);
 }
@@ -2311,6 +2316,7 @@ unittest // a claude-sonnet-4-6 definition with env AGENT_PROVIDER=bedrock gets 
 	optionalSecretRefs(container).should.equal([
 		"AGENT_PROVIDER=AGENT_PROVIDER",
 		"ANTHROPIC_FOUNDRY_API_KEY=ANTHROPIC_FOUNDRY_API_KEY",
+		"ANTHROPIC_FOUNDRY_API_KEY_HEADER=ANTHROPIC_FOUNDRY_API_KEY_HEADER",
 		"ANTHROPIC_FOUNDRY_BASE_URL=ANTHROPIC_FOUNDRY_BASE_URL",
 	]);
 }

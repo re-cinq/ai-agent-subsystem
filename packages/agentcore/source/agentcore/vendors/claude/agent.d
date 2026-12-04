@@ -32,6 +32,12 @@ final class ClaudeAgent : Agent, StdinSession, AgentProviderSwitch
 		return ["ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY"];
 	}
 
+	/// Read by the model catalog's probe only: the Claude CLI itself sends a Foundry key in `x-api-key`.
+	string keyHeaderSecret() const @safe
+	{
+		return "ANTHROPIC_FOUNDRY_API_KEY_HEADER";
+	}
+
 	string vendorKey() const @safe
 	{
 		return "ANTHROPIC_API_KEY";

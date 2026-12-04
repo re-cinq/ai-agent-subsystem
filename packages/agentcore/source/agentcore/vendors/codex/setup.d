@@ -5,7 +5,7 @@ import std.array : join;
 
 import agentcore.core.env : envProvider, foundryProvider, unsupportedProviderMessage;
 import agentcore.vendors.base.setup : AgentSetup, ProviderSettings;
-import agentcore.vendors.codex.agent : foundryApiKeyKey, foundryBaseUrlKey;
+import agentcore.vendors.codex.agent : foundryApiKeyHeaderKey, foundryApiKeyKey, foundryBaseUrlKey;
 
 
 /// The Codex CLI release every run installs. Pinned, because a release can change
@@ -86,7 +86,10 @@ ln -sf "$release/bin/codex" "$HOME/.local/bin/codex"`,
 	/// Write the Foundry model provider into `~/.codex/config.toml`, pointing Codex at
 	/// the endpoint in `AZURE_OPENAI_BASE_URL`. The API key is never written: `env_key`
 	/// only names the variable Codex reads it from, so the secret stays in the pod's
-	/// environment and out of the file. The selection line goes before any existing
+	/// environment and out of the file. With `AZURE_OPENAI_API_KEY_HEADER` set, for a gateway
+	/// that refuses `Authorization: Bearer`, `env_http_headers` takes the place of `env_key`:
+	/// Codex then sends the key in that header and no `Authorization`. A value that is not a
+	/// header name fails the step without being printed. The selection line goes before any existing
 	/// content because TOML keys after a `[table]` header belong to that table, and a
 	/// hook bundle's config.toml usually has one. The new file is built beside the old
 	/// and renamed over it, so a failure leaves the old config whole. A config that
@@ -104,6 +107,13 @@ ln -sf "$release/bin/codex" "$HOME/.local/bin/codex"`,
   echo "` ~ envProvider ~ `=` ~ foundryProvider ~ ` needs ` ~ foundryBaseUrlKey ~ ` in agent-secrets" >&2
   exit 1
 }
+key_header="${` ~ foundryApiKeyHeaderKey ~ `:-}"
+case "$key_header" in
+  *[!A-Za-z0-9_-]*)
+    echo "` ~ foundryApiKeyHeaderKey ~ ` in agent-secrets is not an HTTP header name" >&2
+    exit 1
+    ;;
+esac
 mkdir -p "$HOME/.codex"
 config="$HOME/.codex/config.toml"
 if [ -f "$config" ]; then
@@ -118,9 +128,13 @@ fi
     '' \
     '[model_providers.` ~ foundryProvider ~ `]' \
     'name = "Azure OpenAI"' \
-    "base_url = \"$` ~ foundryBaseUrlKey ~ `\"" \
-    'env_key = "` ~ foundryApiKeyKey ~ `"' \
-    'wire_api = "responses"'
+    "base_url = \"$` ~ foundryBaseUrlKey ~ `\""
+  if [ -n "$key_header" ]; then
+    printf '%s\n' "env_http_headers = { \"$key_header\" = \"` ~ foundryApiKeyKey ~ `\" }"
+  else
+    printf '%s\n' 'env_key = "` ~ foundryApiKeyKey ~ `"'
+  fi
+  printf '%s\n' 'wire_api = "responses"'
 } > "$config.new"
 mv "$config.new" "$config"`,
 		]];
@@ -332,6 +346,47 @@ unittest // foundry provider steps write the foundry model provider block into ~
 		~ "base_url = \"https://my-foundry.openai.azure.com/openai/v1\"\n"
 		~ "env_key = \"AZURE_OPENAI_API_KEY\"\n"
 		~ "wire_api = \"responses\"");
+}
+
+unittest // with AZURE_OPENAI_API_KEY_HEADER x-api-key the foundry block names that header for the key and has no env_key
+{
+	auto box = sandbox("foundry-header", "x86_64");
+	scope (exit)
+		rmdirRecurse(box.root);
+	const podEnv = [
+		"AGENT_PROVIDER": "foundry",
+		"AZURE_OPENAI_BASE_URL": "https://gateway.example.com/openai/v1",
+		"AZURE_OPENAI_API_KEY_HEADER": "x-api-key",
+	];
+
+	foreach (step; (new CodexSetup).providerSteps)
+		runIn(box, step, podEnv.dup).status.should.equal(0);
+
+	readText(buildPath(box.home, ".codex", "config.toml")).strip.should.equal(
+		"model_provider = \"foundry\"\n\n"
+		~ "[model_providers.foundry]\n"
+		~ "name = \"Azure OpenAI\"\n"
+		~ "base_url = \"https://gateway.example.com/openai/v1\"\n"
+		~ "env_http_headers = { \"x-api-key\" = \"AZURE_OPENAI_API_KEY\" }\n"
+		~ "wire_api = \"responses\"");
+}
+
+unittest // an AZURE_OPENAI_API_KEY_HEADER that is not a header name fails the step without printing it and writes no ~/.codex/config.toml
+{
+	auto box = sandbox("foundry-bad-header", "x86_64");
+	scope (exit)
+		rmdirRecurse(box.root);
+	const podEnv = [
+		"AGENT_PROVIDER": "foundry",
+		"AZURE_OPENAI_BASE_URL": "https://gateway.example.com/openai/v1",
+		"AZURE_OPENAI_API_KEY_HEADER": "x-api-key\" = \"HOME",
+	];
+
+	const result = runIn(box, (new CodexSetup).providerSteps[0], podEnv.dup);
+
+	result.status.should.not.equal(0);
+	result.output.strip.should.equal("AZURE_OPENAI_API_KEY_HEADER in agent-secrets is not an HTTP header name");
+	buildPath(box.home, ".codex", "config.toml").exists.should.equal(false);
 }
 
 unittest // provider steps succeed and write no ~/.codex/config.toml when the pod has no AGENT_PROVIDER or AZURE_OPENAI_BASE_URL

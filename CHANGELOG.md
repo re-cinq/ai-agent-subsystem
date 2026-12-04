@@ -6,6 +6,10 @@ the npm package versions.
 
 ## Unreleased
 
+### Added
+
+- **Codex and the ModelCatalog probe pass an API gateway that takes the Foundry key only in a header of its own.** Such a gateway, for example Azure API Management, refuses `Authorization: Bearer` and `api-key`, so Codex runs and the catalog's probes were answered `401`. Two optional `agent-secrets` entries name the header: `AZURE_OPENAI_API_KEY_HEADER` (Codex writes `env_http_headers` in place of `env_key` in its provider block, and the probe sends the key in that header) and `ANTHROPIC_FOUNDRY_API_KEY_HEADER` (the probe only; Claude Code sends `x-api-key` on Foundry by itself). Unset, nothing changes. See [Behind an API gateway](https://re-cinq.github.io/ai-agent-subsystem/tasks/run-on-foundry/#behind-an-api-gateway).
+
 ### Fixed
 
 - **Runs share nodes again on GKE Autopilot.** Run pods carried `cluster-autoscaler.kubernetes.io/safe-to-evict: "false"` (#168) so a scale-down could not kill a live run. On Autopilot that annotation also makes the pod an extended-duration pod, which gets a node of its own: every run started a node and drained it, about 385 nodes a day on re:cinq's cluster, and their system pods' metrics drove that cluster's Prometheus out of memory. The controller now creates a PodDisruptionBudget for each run instead (`minAvailable: 1`, selecting that run's pod, named and owned like its Job), which keeps scale-downs and node upgrades off a live run without asking for a dedicated node. The controller's Role gains `create` on `policy/poddisruptionbudgets`; a cluster installed from `deploy/rbac` or the chart picks it up on upgrade.
