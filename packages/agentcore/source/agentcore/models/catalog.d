@@ -13,7 +13,7 @@ import agentcore.crds.model_catalog : ModelCatalog, ModelCatalogStatus, ModelInf
 import agentcore.crds.serialization : toJson;
 import agentcore.kube.jobspec : agentSecretName;
 import agentcore.kube.kubeclient : NotFound;
-import agentcore.models.foundry : probeFoundryModels;
+import agentcore.models.foundry : foundryKeyHeader, probeFoundryModels;
 import agentcore.models.listing : listModels;
 import agentcore.vendors.base.agent : AgentProviderSwitch;
 import agentcore.vendors.select : agentForModel;
@@ -110,11 +110,26 @@ private VendorModels foundryEntry(ModelCatalogClient client, string ns, string[]
 	try
 	{
 		auto probe = probeFoundryModels(vendor, client.secretValue(ns, agentSecretName, providerSecrets[0]),
-			client.secretValue(ns, agentSecretName, providerSecrets[1]), models, transport);
+			client.secretValue(ns, agentSecretName, providerSecrets[1]), models, transport,
+			keyHeader(client, ns, providerSwitch(models[0]).keyHeaderSecret()));
 		return VendorModels(vendor.to!string, foundryProvider, providerSecrets.dup, probe.error, probe.models);
 	}
 	catch (Exception error)
 		return VendorModels(vendor.to!string, foundryProvider, providerSecrets.dup, error.msg, null);
+}
+
+/// The header the probe sends the key in: the one agent-secrets names under `secretKey`,
+/// or Foundry's own when that entry is absent or empty. The value is taken as it is, as the
+/// run pod takes it: one with whitespace around it is refused in both places.
+private string keyHeader(ModelCatalogClient client, string ns, string secretKey)
+{
+	try
+	{
+		const named = client.secretValue(ns, agentSecretName, secretKey);
+		return named.length ? named : foundryKeyHeader;
+	}
+	catch (NotFound)
+		return foundryKeyHeader;
 }
 
 /// The distinct agent-secrets keys `definitions` map under a vendor's API key env name,
@@ -300,4 +315,76 @@ unittest // with AGENT_PROVIDER foundry the refresh adds a foundry claude entry 
 			{"vendor": "codex", "provider": "foundry", "secretRefs": ["AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_API_KEY"],
 				"error": "Secret has no key AZURE_OPENAI_BASE_URL", "models": []}
 		]}}`));
+}
+
+unittest // with AZURE_OPENAI_API_KEY_HEADER and ANTHROPIC_FOUNDRY_API_KEY_HEADER set to x-api-key the foundry probes send each key in x-api-key, and secretRefs stay the two entries
+{
+	auto client = new FakeCatalogClient([definitionOf("claude-opus-5-5"), definitionOf("gpt-5.1-codex")], [
+		"AGENT_PROVIDER": "foundry",
+		"ANTHROPIC_FOUNDRY_BASE_URL": "https://gateway.example.com/anthropic",
+		"ANTHROPIC_FOUNDRY_API_KEY": "claude-key",
+		"ANTHROPIC_FOUNDRY_API_KEY_HEADER": "x-api-key",
+		"AZURE_OPENAI_BASE_URL": "https://gateway.example.com/openai/v1",
+		"AZURE_OPENAI_API_KEY": "codex-key",
+		"AZURE_OPENAI_API_KEY_HEADER": "x-api-key",
+	]);
+	string[] keysSent;
+
+	refreshModelCatalog(client, "ai-agents", (request) {
+		keysSent ~= request.url ~ " " ~ request.headers.get("x-api-key", "") ~ " " ~ request.headers.get("api-key", "none");
+		return HttpResponse(200, `{"id":"ok"}`);
+	}, "2026-12-04T09:00:00Z");
+
+	keysSent.should.equal([
+		"https://gateway.example.com/anthropic/v1/messages claude-key none",
+		"https://gateway.example.com/openai/v1/responses codex-key none",
+	]);
+	client.applied["status"]["vendors"].should.equal(parseJsonString(`[
+		{"vendor": "claude", "provider": "foundry", "secretRefs": ["ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY"], "error": "",
+			"models": [{"id": "claude-opus-5-5", "displayName": "claude-opus-5-5"}]},
+		{"vendor": "codex", "provider": "foundry", "secretRefs": ["AZURE_OPENAI_BASE_URL", "AZURE_OPENAI_API_KEY"], "error": "",
+			"models": [{"id": "gpt-5.1-codex", "displayName": "gpt-5.1-codex"}]}
+	]`));
+}
+
+unittest // an AZURE_OPENAI_API_KEY_HEADER with a trailing newline, which the run pod refuses too, is the codex entry's error and no request is sent for it
+{
+	auto client = new FakeCatalogClient([definitionOf("gpt-5.1-codex")], [
+		"AGENT_PROVIDER": "foundry",
+		"AZURE_OPENAI_BASE_URL": "https://gateway.example.com/openai/v1",
+		"AZURE_OPENAI_API_KEY": "codex-key",
+		"AZURE_OPENAI_API_KEY_HEADER": "x-api-key\n",
+	]);
+	int requests;
+
+	refreshModelCatalog(client, "ai-agents", (request) { requests++; return HttpResponse(200, `{"id":"ok"}`); },
+		"2026-12-04T09:00:00Z");
+
+	requests.should.equal(0);
+	client.applied["status"]["vendors"][0]["error"].get!string.should.equal(
+		"the API key header in agent-secrets is not an HTTP header name");
+}
+
+unittest // an empty AZURE_OPENAI_API_KEY_HEADER, and an absent one, keep the probe's key in api-key
+{
+	string[] keysSent;
+
+	foreach (extra; [["AZURE_OPENAI_API_KEY_HEADER": ""], null])
+	{
+		string[string] secrets = [
+			"AGENT_PROVIDER": "foundry",
+			"AZURE_OPENAI_BASE_URL": "https://my-foundry.openai.azure.com/openai/v1",
+			"AZURE_OPENAI_API_KEY": "codex-key",
+		];
+		foreach (name, value; extra)
+			secrets[name] = value;
+		auto client = new FakeCatalogClient([definitionOf("gpt-5.1-codex")], secrets);
+
+		refreshModelCatalog(client, "ai-agents", (request) {
+			keysSent ~= request.headers.get("api-key", "none");
+			return HttpResponse(200, `{"id":"ok"}`);
+		}, "2026-12-04T09:00:00Z");
+	}
+
+	keysSent.should.equal(["codex-key", "codex-key"]);
 }

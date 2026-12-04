@@ -143,7 +143,7 @@ entry exists. The pod then acts on `AGENT_PROVIDER`.
 
 | | Claude Code | Codex |
 | --- | --- | --- |
-| Entries offered | `AGENT_PROVIDER`, `ANTHROPIC_FOUNDRY_BASE_URL`, `ANTHROPIC_FOUNDRY_API_KEY` | `AGENT_PROVIDER`, `AZURE_OPENAI_BASE_URL`, `AZURE_OPENAI_API_KEY` |
+| Entries offered | `AGENT_PROVIDER`, `ANTHROPIC_FOUNDRY_BASE_URL`, `ANTHROPIC_FOUNDRY_API_KEY`, `ANTHROPIC_FOUNDRY_API_KEY_HEADER` | `AGENT_PROVIDER`, `AZURE_OPENAI_BASE_URL`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY_HEADER` |
 | What `foundry` does | The supervisor sets `CLAUDE_CODE_USE_FOUNDRY=1` before it starts the CLI. | The init container writes a provider block into `~/.codex/config.toml`. |
 
 For Codex the init container writes this block, in the run pod's `~/.codex/config.toml`. The line
@@ -169,6 +169,46 @@ CLI reports the authentication error.
 `AGENT_PROVIDER` is controller-owned. An entry of that name in a definition's `resources.env` or
 `resources.secrets` is ignored, so a recipe cannot switch providers.
 
+## Behind an API gateway
+
+An API gateway in front of the Foundry resource, such as Azure API Management, often takes the key
+only in a header of its own (`x-api-key`, `Ocp-Apim-Subscription-Key`) and refuses
+`Authorization: Bearer` and `api-key`. Put the gateway's routes in the two `*_BASE_URL` entries,
+the key the gateway expects in the two `*_API_KEY` entries, and name its header:
+
+```sh
+kubectl -n ai-agents patch secret agent-secrets --type=merge -p '{"stringData":{
+  "AZURE_OPENAI_API_KEY_HEADER":"x-api-key",
+  "ANTHROPIC_FOUNDRY_API_KEY_HEADER":"x-api-key"}}'
+```
+
+| Entry | Unset | Set |
+| --- | --- | --- |
+| `AZURE_OPENAI_API_KEY_HEADER` | Codex sends the key as `Authorization: Bearer`; the ModelCatalog probe sends it in `api-key`. | Codex and the probe send the key in that header, and no `Authorization` or `api-key`. |
+| `ANTHROPIC_FOUNDRY_API_KEY_HEADER` | The ModelCatalog probe sends the key in `api-key`. | The probe sends the key in that header. |
+
+Claude Code itself is not steered by an entry: on Foundry it sends the key in `x-api-key`, so it
+passes a gateway that takes that header and no other.
+
+With the Codex entry set, the provider block holds
+`env_http_headers = { "x-api-key" = "AZURE_OPENAI_API_KEY" }` in place of the `env_key` line. The
+key still stays out of the file. A header name may hold letters, digits, `-` and `_`. Any other
+value fails the Codex init step, and is the ModelCatalog entry's `error`, with
+`... is not an HTTP header name`; the value itself is never printed. Whitespace around the name,
+a trailing newline included, counts as such a value.
+
+Two things to know before you set the Codex entry:
+
+- Codex drops `Authorization` when an endpoint redirects it to another host, but carries any other
+  header along. With the entry set, a redirect to another host therefore receives the key, and
+  nothing in the run pod stops that: its egress allows public HTTPS. Only the gateway issues such a
+  redirect, so point `AZURE_OPENAI_BASE_URL` at a gateway route that answers itself.
+- If the run's `~/.codex/config.toml` already holds `[model_providers.foundry]`, for example from a
+  hook bundle, the init step does not rewrite it. With the entry set it then fails with
+  `AZURE_OPENAI_API_KEY_HEADER is set, but ... already holds [model_providers.foundry] that does
+  not send the key in that header alone`, unless that table holds the same `env_http_headers` line
+  and no `env_key`.
+
 ## Limits
 
 - API keys only. Entra ID is not supported.
@@ -185,7 +225,8 @@ CLI reports the authentication error.
 | --- | --- |
 | Run `Failed`, `agent`/`failed` event with reason `provider`, log line `unsupported AGENT_PROVIDER '<value>' (supported: foundry)` | `AGENT_PROVIDER` holds another value. Set it to `foundry` or remove it. Codex reports the same message from its init container. |
 | Codex init fails with `AGENT_PROVIDER=foundry needs AZURE_OPENAI_BASE_URL in agent-secrets` | The Secret has no `AZURE_OPENAI_BASE_URL`. Add it. |
-| 401 or 403 from the endpoint | The key is wrong, belongs to another resource, or is missing. Check `ANTHROPIC_FOUNDRY_API_KEY` or `AZURE_OPENAI_API_KEY`. |
+| 401 or 403 from the endpoint | The key is wrong, belongs to another resource, or is missing. Check `ANTHROPIC_FOUNDRY_API_KEY` or `AZURE_OPENAI_API_KEY`. A `401` naming a missing subscription key comes from a gateway that wants the key in its own header: see [Behind an API gateway](#behind-an-api-gateway). |
+| Codex init fails with `AZURE_OPENAI_API_KEY_HEADER in agent-secrets is not an HTTP header name` | The entry holds something other than a header name, for example a key or `x-api-key: value`. Set it to the name alone. |
 | Authentication error naming a vendor key | The run did not use Foundry. Check that the `AGENT_PROVIDER` entry exists and, for a managed Secret, that it was added at the source. |
 | 404 or a DNS error | The URL is wrong, the Codex URL lacks `/openai/v1`, or no deployment is named after the model id the definition uses. |
 

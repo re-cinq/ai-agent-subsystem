@@ -22,13 +22,18 @@ struct FoundryProbe
 	string error;
 }
 
+/// The header a Foundry resource reads the API key from.
+enum foundryKeyHeader = "api-key";
+
 /// Probes each of `modelIds` on the Foundry resource at `endpoint`: a 404 drops the model (not deployed),
-/// a 401, 403 or 5xx is an error naming it, any other status (a 429 included) keeps it.
+/// a 401, 403 or 5xx is an error naming it, any other status (a 429 included) keeps it. The key goes in
+/// `keyHeader`, which a gateway in front of the resource may name; one that is not a header name throws.
 FoundryProbe probeFoundryModels(Vendor vendor, string endpoint, string apiKey, string[] modelIds,
-	HttpTransport transport)
+	HttpTransport transport, string keyHeader = foundryKeyHeader)
 {
+	enforce(isHeaderName(keyHeader), "the API key header in agent-secrets is not an HTTP header name");
 	auto answers = modelIds
-		.map!(modelId => ModelAnswer(modelId, transport(probeRequest(vendor, endpoint, apiKey, modelId))))
+		.map!(modelId => ModelAnswer(modelId, transport(probeRequest(vendor, endpoint, apiKey, modelId, keyHeader))))
 		.array;
 	return FoundryProbe(
 		answers.filter!(answer => answer.response.status != 404 && !answer.failed)
@@ -50,17 +55,18 @@ private struct ModelAnswer
 }
 
 /// The request that proves `modelId` is deployed on the Foundry resource at `endpoint`.
-HttpRequest probeRequest(Vendor vendor, string endpoint, string apiKey, string modelId)
+HttpRequest probeRequest(Vendor vendor, string endpoint, string apiKey, string modelId,
+	string keyHeader = foundryKeyHeader)
 {
 	final switch (vendor)
 	{
 	case Vendor.claude:
 		return HttpRequest("POST", endpoint ~ "/v1/messages",
-			["api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json"],
+			[keyHeader: apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json"],
 			format!`{"model":%s,"max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`(Json(modelId).toString()));
 	case Vendor.codex:
 		return HttpRequest("POST", endpoint ~ "/responses",
-			["api-key": apiKey, "content-type": "application/json"],
+			[keyHeader: apiKey, "content-type": "application/json"],
 			format!`{"model":%s,"input":"ping","max_output_tokens":16}`(Json(modelId).toString()));
 	case Vendor.gemini:
 	case Vendor.exec:
@@ -68,6 +74,15 @@ HttpRequest probeRequest(Vendor vendor, string endpoint, string apiKey, string m
 		enforce(false, format!"no Foundry probe for vendor %s"(vendor));
 		assert(0);
 	}
+}
+
+/// Whether `name` can be an HTTP header name: letters, digits, `-` and `_`, at least one.
+private bool isHeaderName(string name) @safe pure
+{
+	import std.algorithm : all;
+	import std.ascii : isAlphaNum;
+
+	return name.length > 0 && name.all!(c => isAlphaNum(c) || c == '-' || c == '_');
 }
 
 version (unittest)
@@ -132,4 +147,36 @@ unittest // codex probes POST /responses per model and keeps gpt-5.1-codex, drop
 			["api-key": "foundry-key", "content-type": "application/json"],
 			`{"model":"gpt-5.1-codex","input":"ping","max_output_tokens":16}`)
 	]);
+}
+
+unittest // with key header x-api-key the codex and claude probes send the key in x-api-key and no api-key header
+{
+	auto transport = FakeTransport([HttpResponse(200, `{"id":"resp_1"}`), HttpResponse(200, `{"id":"msg_1"}`)]);
+
+	probeFoundryModels(Vendor.codex, "https://gateway.example.com/openai/v1", "gateway-key",
+		["gpt-5.1-codex"], &transport.send, "x-api-key").should.equal(
+		FoundryProbe([ModelInfo("gpt-5.1-codex", "gpt-5.1-codex")], ""));
+	probeFoundryModels(Vendor.claude, "https://gateway.example.com/anthropic", "gateway-key",
+		["claude-sonnet-5-5"], &transport.send, "x-api-key").should.equal(
+		FoundryProbe([ModelInfo("claude-sonnet-5-5", "claude-sonnet-5-5")], ""));
+
+	transport.requests.should.equal([
+		HttpRequest("POST", "https://gateway.example.com/openai/v1/responses",
+			["x-api-key": "gateway-key", "content-type": "application/json"],
+			`{"model":"gpt-5.1-codex","input":"ping","max_output_tokens":16}`),
+		HttpRequest("POST", "https://gateway.example.com/anthropic/v1/messages",
+			["x-api-key": "gateway-key", "anthropic-version": "2023-06-01", "content-type": "application/json"],
+			`{"model":"claude-sonnet-5-5","max_tokens":1,"messages":[{"role":"user","content":"ping"}]}`)
+	]);
+}
+
+unittest // a key header holding a space or a colon sends no request and throws without repeating the value
+{
+	auto transport = FakeTransport([]);
+
+	foreach (header; ["x api key", "x-api-key: secret", ""])
+		probeFoundryModels(Vendor.codex, "https://gateway.example.com/openai/v1", "gateway-key",
+			["gpt-5.1-codex"], &transport.send, header).should.throwAnyException
+			.withMessage.equal("the API key header in agent-secrets is not an HTTP header name");
+	transport.requests.length.should.equal(0);
 }

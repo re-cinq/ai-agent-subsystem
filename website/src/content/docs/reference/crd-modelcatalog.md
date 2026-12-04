@@ -75,6 +75,11 @@ from `agent-secrets`.
 | `claude` | `ANTHROPIC_FOUNDRY_BASE_URL`, `ANTHROPIC_FOUNDRY_API_KEY` | `POST {ANTHROPIC_FOUNDRY_BASE_URL}/v1/messages`, `max_tokens: 1` |
 | `codex` | `AZURE_OPENAI_BASE_URL`, `AZURE_OPENAI_API_KEY` | `POST {AZURE_OPENAI_BASE_URL}/responses`, `max_output_tokens: 16` |
 
+The probe sends the key in the `api-key` header. Behind a gateway that takes the key only in a
+header of its own, name it in `agent-secrets` as `ANTHROPIC_FOUNDRY_API_KEY_HEADER` or
+`AZURE_OPENAI_API_KEY_HEADER`; the probe then sends the key in that header alone. Neither entry is
+listed in `secretRefs`. See [Behind an API gateway](../tasks/run-on-foundry.md#behind-an-api-gateway).
+
 Each vendor with at least one model gets one entry with `provider: foundry`, after the entries
 listed from public APIs. What the answer means:
 

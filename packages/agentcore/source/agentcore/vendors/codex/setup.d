@@ -5,7 +5,7 @@ import std.array : join;
 
 import agentcore.core.env : envProvider, foundryProvider, unsupportedProviderMessage;
 import agentcore.vendors.base.setup : AgentSetup, ProviderSettings;
-import agentcore.vendors.codex.agent : foundryApiKeyKey, foundryBaseUrlKey;
+import agentcore.vendors.codex.agent : foundryApiKeyHeaderKey, foundryApiKeyKey, foundryBaseUrlKey;
 
 
 /// The Codex CLI release every run installs. Pinned, because a release can change
@@ -86,7 +86,12 @@ ln -sf "$release/bin/codex" "$HOME/.local/bin/codex"`,
 	/// Write the Foundry model provider into `~/.codex/config.toml`, pointing Codex at
 	/// the endpoint in `AZURE_OPENAI_BASE_URL`. The API key is never written: `env_key`
 	/// only names the variable Codex reads it from, so the secret stays in the pod's
-	/// environment and out of the file. The selection line goes before any existing
+	/// environment and out of the file. With `AZURE_OPENAI_API_KEY_HEADER` set, for a gateway
+	/// that refuses `Authorization: Bearer`, `env_http_headers` takes the place of `env_key`:
+	/// Codex then sends the key in that header and no `Authorization`. A value that is not a
+	/// header name fails the step without being printed, and so does a config that already
+	/// holds a foundry table without that header line, since the run would send Bearer where
+	/// the ModelCatalog's probe sent the header. The selection line goes before any existing
 	/// content because TOML keys after a `[table]` header belong to that table, and a
 	/// hook bundle's config.toml usually has one. The new file is built beside the old
 	/// and renamed over it, so a failure leaves the old config whole. A config that
@@ -104,12 +109,37 @@ ln -sf "$release/bin/codex" "$HOME/.local/bin/codex"`,
   echo "` ~ envProvider ~ `=` ~ foundryProvider ~ ` needs ` ~ foundryBaseUrlKey ~ ` in agent-secrets" >&2
   exit 1
 }
+key_header="${` ~ foundryApiKeyHeaderKey ~ `:-}"
+case "$key_header" in
+  *[!A-Za-z0-9_-]*)
+    echo "` ~ foundryApiKeyHeaderKey ~ ` in agent-secrets is not an HTTP header name" >&2
+    exit 1
+    ;;
+esac
+header_line="env_http_headers = { \"$key_header\" = \"` ~ foundryApiKeyKey ~ `\" }"
+found=
+in_table=
+found_header=
+found_env_key=
 mkdir -p "$HOME/.codex"
 config="$HOME/.codex/config.toml"
 if [ -f "$config" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
-    [ "$line" != '[model_providers.` ~ foundryProvider ~ `]' ] || exit 0
+    line="${line#"${line%%[![:space:]]*}"}"
+    case "$line" in
+      '[model_providers.` ~ foundryProvider ~ `]') found=1; in_table=1 ;;
+      '['*) in_table= ;;
+      "$header_line") [ -z "$in_table" ] || found_header=1 ;;
+      'env_key='*|'env_key '*|'env_key	'*) [ -z "$in_table" ] || found_env_key=1 ;;
+    esac
   done < "$config"
+  if [ -n "$found" ]; then
+    [ -z "$key_header" ] || { [ -n "$found_header" ] && [ -z "$found_env_key" ]; } || {
+      echo "` ~ foundryApiKeyHeaderKey ~ ` is set, but $config already holds [model_providers.` ~ foundryProvider ~ `] that does not send the key in that header alone: put env_http_headers in place of env_key there, or remove the table" >&2
+      exit 1
+    }
+    exit 0
+  fi
 fi
 {
   printf '%s\n' 'model_provider = "` ~ foundryProvider ~ `"'
@@ -118,9 +148,13 @@ fi
     '' \
     '[model_providers.` ~ foundryProvider ~ `]' \
     'name = "Azure OpenAI"' \
-    "base_url = \"$` ~ foundryBaseUrlKey ~ `\"" \
-    'env_key = "` ~ foundryApiKeyKey ~ `"' \
-    'wire_api = "responses"'
+    "base_url = \"$` ~ foundryBaseUrlKey ~ `\""
+  if [ -n "$key_header" ]; then
+    printf '%s\n' "$header_line"
+  else
+    printf '%s\n' 'env_key = "` ~ foundryApiKeyKey ~ `"'
+  fi
+  printf '%s\n' 'wire_api = "responses"'
 } > "$config.new"
 mv "$config.new" "$config"`,
 		]];
@@ -332,6 +366,113 @@ unittest // foundry provider steps write the foundry model provider block into ~
 		~ "base_url = \"https://my-foundry.openai.azure.com/openai/v1\"\n"
 		~ "env_key = \"AZURE_OPENAI_API_KEY\"\n"
 		~ "wire_api = \"responses\"");
+}
+
+unittest // with AZURE_OPENAI_API_KEY_HEADER x-api-key the foundry block names that header for the key and has no env_key
+{
+	auto box = sandbox("foundry-header", "x86_64");
+	scope (exit)
+		rmdirRecurse(box.root);
+	const podEnv = [
+		"AGENT_PROVIDER": "foundry",
+		"AZURE_OPENAI_BASE_URL": "https://gateway.example.com/openai/v1",
+		"AZURE_OPENAI_API_KEY_HEADER": "x-api-key",
+	];
+
+	foreach (step; (new CodexSetup).providerSteps)
+		runIn(box, step, podEnv.dup).status.should.equal(0);
+
+	readText(buildPath(box.home, ".codex", "config.toml")).strip.should.equal(
+		"model_provider = \"foundry\"\n\n"
+		~ "[model_providers.foundry]\n"
+		~ "name = \"Azure OpenAI\"\n"
+		~ "base_url = \"https://gateway.example.com/openai/v1\"\n"
+		~ "env_http_headers = { \"x-api-key\" = \"AZURE_OPENAI_API_KEY\" }\n"
+		~ "wire_api = \"responses\"");
+}
+
+unittest // an AZURE_OPENAI_API_KEY_HEADER that is not a header name fails the step without printing it and writes no ~/.codex/config.toml
+{
+	auto box = sandbox("foundry-bad-header", "x86_64");
+	scope (exit)
+		rmdirRecurse(box.root);
+	const podEnv = [
+		"AGENT_PROVIDER": "foundry",
+		"AZURE_OPENAI_BASE_URL": "https://gateway.example.com/openai/v1",
+		"AZURE_OPENAI_API_KEY_HEADER": "x-api-key\" = \"HOME",
+	];
+
+	const result = runIn(box, (new CodexSetup).providerSteps[0], podEnv.dup);
+
+	result.status.should.not.equal(0);
+	result.output.strip.should.equal("AZURE_OPENAI_API_KEY_HEADER in agent-secrets is not an HTTP header name");
+	buildPath(box.home, ".codex", "config.toml").exists.should.equal(false);
+
+	// A trailing newline, which the ModelCatalog refuses too.
+	const newline = [
+		"AGENT_PROVIDER": "foundry",
+		"AZURE_OPENAI_BASE_URL": "https://gateway.example.com/openai/v1",
+		"AZURE_OPENAI_API_KEY_HEADER": "x-api-key\n",
+	];
+	runIn(box, (new CodexSetup).providerSteps[0], newline.dup).status.should.not.equal(0);
+	buildPath(box.home, ".codex", "config.toml").exists.should.equal(false);
+}
+
+unittest // with AZURE_OPENAI_API_KEY_HEADER a second run leaves the config as the first wrote it, and a foundry table that came without the header fails the step and stays as it was
+{
+	auto box = sandbox("foundry-header-existing", "x86_64");
+	scope (exit)
+		rmdirRecurse(box.root);
+	const podEnv = [
+		"AGENT_PROVIDER": "foundry",
+		"AZURE_OPENAI_BASE_URL": "https://gateway.example.com/openai/v1",
+		"AZURE_OPENAI_API_KEY_HEADER": "x-api-key",
+	];
+	const config = buildPath(box.home, ".codex", "config.toml");
+	auto step = (new CodexSetup).providerSteps[0];
+
+	runIn(box, step, podEnv.dup).status.should.equal(0);
+	const first = readText(config);
+	runIn(box, step, podEnv.dup).status.should.equal(0);
+	readText(config).should.equal(first);
+
+	const bundled = "[model_providers.foundry]\nbase_url = \"https://other.example.com\"\nenv_key = \"AZURE_OPENAI_API_KEY\"\n";
+	write(config, bundled);
+	const refused = runIn(box, step, podEnv.dup);
+	refused.status.should.not.equal(0);
+	const message = "AZURE_OPENAI_API_KEY_HEADER is set, but " ~ config
+		~ " already holds [model_providers.foundry] that does not send the key in that header alone:"
+		~ " put env_http_headers in place of env_key there, or remove the table";
+	refused.output.strip.should.equal(message);
+	readText(config).should.equal(bundled);
+
+	// The header beside env_key would still send Bearer; the header under another table is not foundry's.
+	foreach (kept; [
+		bundled ~ "env_http_headers = { \"x-api-key\" = \"AZURE_OPENAI_API_KEY\" }\n",
+		"[model_providers.foundry]\nbase_url = \"https://other.example.com\"\n\n[model_providers.other]\n"
+			~ "env_http_headers = { \"x-api-key\" = \"AZURE_OPENAI_API_KEY\" }\n",
+	])
+	{
+		write(config, kept);
+		const again = runIn(box, step, podEnv.dup);
+		again.status.should.not.equal(0);
+		again.output.strip.should.equal(message);
+	}
+
+	// An indented env_key is still foundry's.
+	write(config, "[model_providers.foundry]\n  env_http_headers = { \"x-api-key\" = \"AZURE_OPENAI_API_KEY\" }\n"
+		~ "  env_key = \"AZURE_OPENAI_API_KEY\"\n");
+	runIn(box, step, podEnv.dup).status.should.not.equal(0);
+
+	// An indented table with the header and env_key_instructions, which is not env_key, is accepted.
+	write(config, "  [model_providers.foundry]\n  env_http_headers = { \"x-api-key\" = \"AZURE_OPENAI_API_KEY\" }\n"
+		~ "  env_key_instructions = \"none\"\n");
+	runIn(box, step, podEnv.dup).status.should.equal(0);
+
+	// env_key under another table does not concern foundry's.
+	write(config, "[model_providers.foundry]\nbase_url = \"https://other.example.com\"\n"
+		~ "env_http_headers = { \"x-api-key\" = \"AZURE_OPENAI_API_KEY\" }\n\n[model_providers.other]\nenv_key = \"OTHER\"\n");
+	runIn(box, step, podEnv.dup).status.should.equal(0);
 }
 
 unittest // provider steps succeed and write no ~/.codex/config.toml when the pod has no AGENT_PROVIDER or AZURE_OPENAI_BASE_URL

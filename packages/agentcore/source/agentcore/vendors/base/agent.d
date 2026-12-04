@@ -94,6 +94,11 @@ interface AgentProviderSwitch
 	/// an optional env var of the same name.
 	string[] providerSecrets() const @safe;
 
+	/// The agent-secrets key that names the HTTP header the provider's API key goes in, for a
+	/// gateway that takes the key only in a header of its own. Optional in the pod like the
+	/// provider secrets; unset, each caller keeps the header it sends by default.
+	string keyHeaderSecret() const @safe;
+
 	/// The vendor's own key, optional in the pod so a cluster on another provider need not hold it.
 	string vendorKey() const @safe;
 
