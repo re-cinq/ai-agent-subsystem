@@ -194,7 +194,18 @@ With the Codex entry set, the provider block holds
 `env_http_headers = { "x-api-key" = "AZURE_OPENAI_API_KEY" }` in place of the `env_key` line. The
 key still stays out of the file. A header name may hold letters, digits, `-` and `_`. Any other
 value fails the Codex init step, and is the ModelCatalog entry's `error`, with
-`... is not an HTTP header name`; the value itself is never printed.
+`... is not an HTTP header name`; the value itself is never printed. Whitespace around the name,
+a trailing newline included, counts as such a value.
+
+Two things to know before you set the Codex entry:
+
+- Codex drops `Authorization` when an endpoint redirects it to another host, but carries any other
+  header along. With the entry set, a redirect to another host therefore receives the key. Point
+  `AZURE_OPENAI_BASE_URL` at a gateway route that answers itself and does not redirect.
+- If the run's `~/.codex/config.toml` already holds `[model_providers.foundry]`, for example from a
+  hook bundle, the init step does not rewrite it. With the entry set it then fails with
+  `AZURE_OPENAI_API_KEY_HEADER is set, but ... already holds [model_providers.foundry] without that
+  header`, unless that table holds the same `env_http_headers` line.
 
 ## Limits
 
