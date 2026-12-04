@@ -200,12 +200,14 @@ a trailing newline included, counts as such a value.
 Two things to know before you set the Codex entry:
 
 - Codex drops `Authorization` when an endpoint redirects it to another host, but carries any other
-  header along. With the entry set, a redirect to another host therefore receives the key. Point
-  `AZURE_OPENAI_BASE_URL` at a gateway route that answers itself and does not redirect.
+  header along. With the entry set, a redirect to another host therefore receives the key, and
+  nothing in the run pod stops that: its egress allows public HTTPS. Only the gateway issues such a
+  redirect, so point `AZURE_OPENAI_BASE_URL` at a gateway route that answers itself.
 - If the run's `~/.codex/config.toml` already holds `[model_providers.foundry]`, for example from a
   hook bundle, the init step does not rewrite it. With the entry set it then fails with
-  `AZURE_OPENAI_API_KEY_HEADER is set, but ... already holds [model_providers.foundry] without that
-  header`, unless that table holds the same `env_http_headers` line.
+  `AZURE_OPENAI_API_KEY_HEADER is set, but ... already holds [model_providers.foundry] that does
+  not send the key in that header alone`, unless that table holds the same `env_http_headers` line
+  and no `env_key`.
 
 ## Limits
 
