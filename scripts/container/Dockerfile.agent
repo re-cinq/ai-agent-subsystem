@@ -34,7 +34,7 @@ ARG LDC_VERSION
 ARG LDC_SHA256_AMD64
 ARG LDC_SHA256_ARM64
 RUN set -eu; \
-	dnf install -y --setopt=install_weak_deps=False \
+	dnf install -y --nobest --setopt=install_weak_deps=False \
 		curl-minimal xz tar gzip gcc lld glibc-devel zlib-devel openssl-devel libxml2 git ca-certificates; \
 	dnf clean all
 # Pinned, checksum-verified official LDC release tarball — no curl|bash of an
