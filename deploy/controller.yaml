@@ -5,7 +5,7 @@ metadata:
   namespace: ai-agents
   labels:
     agents.re-cinq.com/component: controller
-    app.kubernetes.io/version: "0.21.5"
+    app.kubernetes.io/version: "0.21.6"
 spec:
   # Two replicas for HA. Both run, but only the Lease holder reconciles (see
   # deploy/rbac/controller-rbac.yaml and the leader-election loop); a standby
@@ -39,7 +39,7 @@ spec:
           # Pinned inline (not only via the kustomize `images:` overlay) so
           # `kubectl apply -f deploy/controller.yaml` is safe standalone, not just
           # `apply -k deploy`. Kept in sync by scripts/pin-image-digests.sh.
-          image: ghcr.io/re-cinq/ai-agent-controller@sha256:f6d210af389283e9f31f499504a82ba52000cb687874eef549fac3e95b7b85ef
+          image: ghcr.io/re-cinq/ai-agent-controller@sha256:f419451fdcbc99a7e450962e3eb2155e4cbbb179994caf7b125cbb7ecc07c371
           imagePullPolicy: IfNotPresent
           env:
             - name: NAMESPACE
@@ -55,7 +55,7 @@ spec:
             # Image whose init container injects the agent runtime + supervisor
             # into each run pod. Override with ai-agent:dev for local clusters.
             - name: AGENT_IMAGE
-              value: ghcr.io/re-cinq/ai-agent@sha256:5c8c9b892704eafc140e7e9fdeb4afe305a9c8223f4085960f6eb4740a949cb9
+              value: ghcr.io/re-cinq/ai-agent@sha256:73e3a7859e47c9db09014583b31ec3dfdf75d54ac3cd407fd2f0e1bf2b7a78df
             # Bytes of run-pod log kept in status.output (the tail). Bounds the
             # Agent object under etcd's ~1.5 MB per-object limit. Default 256 KiB.
             - name: MAX_OUTPUT_BYTES

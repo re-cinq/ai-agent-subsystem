@@ -4,14 +4,18 @@
 # Everything lands in the chart's own `ai-agents` namespace; the floor
 # (re-cinq/floor) creates its Agents there.
 #
-# Both images come from the v0.21.5 release install.yaml.
+# Both images come from the v0.21.6 release install.yaml.
 controller:
   image:
     repository: ghcr.io/re-cinq/ai-agent-controller
-    digest: sha256:f6d210af389283e9f31f499504a82ba52000cb687874eef549fac3e95b7b85ef
+    digest: sha256:f419451fdcbc99a7e450962e3eb2155e4cbbb179994caf7b125cbb7ecc07c371
   podMonitor: { enabled: true }
-agentImage: ghcr.io/re-cinq/ai-agent@sha256:5c8c9b892704eafc140e7e9fdeb4afe305a9c8223f4085960f6eb4740a949cb9
+agentImage: ghcr.io/re-cinq/ai-agent@sha256:73e3a7859e47c9db09014583b31ec3dfdf75d54ac3cd407fd2f0e1bf2b7a78df
 # The ModelCatalog `default`: the models the keys AgentDefinitions map can run, which the
 # floor's cluster agent reports and checks a visit's model against.
 modelCatalog:
   enabled: true
+# Gemini runs call Vertex AI as the run pods' Workload Identity (re-cinq/infrastructure,
+# projects/internal/lore.tf); agent-secrets holds the GOOGLE_* entries that switch them.
+runPods:
+  gkeMetadataServer: true

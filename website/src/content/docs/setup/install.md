@@ -27,7 +27,7 @@ That is the entire install. To pin a specific release instead of tracking the la
 tag from the [releases page](https://github.com/re-cinq/ai-agent-subsystem/releases):
 
 ```sh
-kubectl apply -f https://github.com/re-cinq/ai-agent-subsystem/releases/download/v0.21.5/install.yaml
+kubectl apply -f https://github.com/re-cinq/ai-agent-subsystem/releases/download/v0.21.6/install.yaml
 ```
 
 Then [verify the deployment](#verify-the-deployment). One thing `install.yaml` cannot ship for you is
@@ -46,7 +46,7 @@ platforms your nodes run:
 
 ```sh
 REGISTRY=your-registry.example.com/your-project
-TAG=v0.21.5
+TAG=v0.21.6
 
 docker buildx build --platform linux/amd64,linux/arm64 --push \
   -f deploy/Dockerfile.controller       -t "$REGISTRY/ai-agent-controller:$TAG" .
@@ -90,7 +90,7 @@ Each release also publishes a Helm chart to `oci://ghcr.io/re-cinq/charts`. It i
 objects as `install.yaml` for the same release. Helm 3.8 or later is needed for OCI charts.
 
 ```sh
-helm install ai-agent-subsystem oci://ghcr.io/re-cinq/charts/ai-agent-subsystem --version 0.21.5 \
+helm install ai-agent-subsystem oci://ghcr.io/re-cinq/charts/ai-agent-subsystem --version 0.21.6 \
   --namespace default
 ```
 
@@ -119,14 +119,14 @@ that release's CRDs yourself (this uses [yq](https://github.com/mikefarah/yq) to
 `install.yaml`):
 
 ```sh
-curl -sL https://github.com/re-cinq/ai-agent-subsystem/releases/download/v0.21.5/install.yaml \
+curl -sL https://github.com/re-cinq/ai-agent-subsystem/releases/download/v0.21.6/install.yaml \
   | yq 'select(.kind == "CustomResourceDefinition")' | kubectl apply -f -
 ```
 
 The chart is signed with cosign the same way as the images:
 
 ```sh
-cosign verify ghcr.io/re-cinq/charts/ai-agent-subsystem:0.21.5 \
+cosign verify ghcr.io/re-cinq/charts/ai-agent-subsystem:0.21.6 \
   --certificate-identity-regexp '^https://github.com/re-cinq/ai-agent-subsystem/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -144,9 +144,9 @@ adds the `components/batch` component:
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - https://github.com/re-cinq/ai-agent-subsystem//deploy?ref=v0.21.5
+  - https://github.com/re-cinq/ai-agent-subsystem//deploy?ref=v0.21.6
 components:
-  - https://github.com/re-cinq/ai-agent-subsystem//deploy/components/batch?ref=v0.21.5
+  - https://github.com/re-cinq/ai-agent-subsystem//deploy/components/batch?ref=v0.21.6
 ```
 
 ```sh
@@ -173,9 +173,9 @@ sets `WEBHOOKS_ENABLED=true` and adds the `agent-controller-webhooks` Service on
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - https://github.com/re-cinq/ai-agent-subsystem//deploy?ref=v0.21.5
+  - https://github.com/re-cinq/ai-agent-subsystem//deploy?ref=v0.21.6
 components:
-  - https://github.com/re-cinq/ai-agent-subsystem//deploy/components/webhooks?ref=v0.21.5
+  - https://github.com/re-cinq/ai-agent-subsystem//deploy/components/webhooks?ref=v0.21.6
 ```
 
 Then store the webhook's HMAC key in `agent-secrets`, expose the Service to GitHub and add the
@@ -194,9 +194,9 @@ component, which grants the controller `get` on the `agent-secrets` Secret and s
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-  - https://github.com/re-cinq/ai-agent-subsystem//deploy?ref=v0.21.5
+  - https://github.com/re-cinq/ai-agent-subsystem//deploy?ref=v0.21.6
 components:
-  - https://github.com/re-cinq/ai-agent-subsystem//deploy/components/model-catalog?ref=v0.21.5
+  - https://github.com/re-cinq/ai-agent-subsystem//deploy/components/model-catalog?ref=v0.21.6
 ```
 
 List both components to enable batch runs and the catalog together. From a source checkout, use
@@ -244,7 +244,7 @@ The controller image `install.yaml` pins is signed in CI with [cosign](https://d
 (keyless, via the GitHub OIDC token). Confirm the signature before trusting a release:
 
 ```sh
-cosign verify ghcr.io/re-cinq/ai-agent-controller@sha256:f6d210af389283e9f31f499504a82ba52000cb687874eef549fac3e95b7b85ef \
+cosign verify ghcr.io/re-cinq/ai-agent-controller@sha256:f419451fdcbc99a7e450962e3eb2155e4cbbb179994caf7b125cbb7ecc07c371 \
   --certificate-identity-regexp '^https://github.com/re-cinq/ai-agent-subsystem/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```

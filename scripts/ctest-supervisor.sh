@@ -40,7 +40,7 @@ if [ "${SKIP_BUILD:-0}" != 1 ]; then
   # the -g -d-debug alongside the linker switch.
   "$engine" run --rm -v "$PWD:/src" -w /src -v "$stage:/out" "$builder" sh -euc '
     dnf install -y epel-release >/dev/null
-    dnf install -y ldc dub gcc git lld openssl-devel zlib-devel >/dev/null
+    dnf install -y --nobest ldc dub gcc git lld openssl-devel zlib-devel >/dev/null
     for pkg in supervisor mockagent itest; do DFLAGS="-g -d-debug --linker=lld" dub build :$pkg --compiler=ldc2; done
     cp packages/supervisor/ai-agent-supervisor packages/mockagent/ai-agent-mock packages/itest/ai-agent-itest /out/
     cp /usr/lib64/libphobos2-ldc-shared.so.* /usr/lib64/libdruntime-ldc-shared.so.* /out/

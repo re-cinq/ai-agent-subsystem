@@ -2,12 +2,12 @@
 controller:
   image:
     repository: ghcr.io/re-cinq/ai-agent-controller
-    digest: sha256:f6d210af389283e9f31f499504a82ba52000cb687874eef549fac3e95b7b85ef
+    digest: sha256:f419451fdcbc99a7e450962e3eb2155e4cbbb179994caf7b125cbb7ecc07c371
   # A PodMonitor for a cluster that runs the Prometheus operator.
   podMonitor: { enabled: false }
 
 # Injected into each run pod as the init container that provides the agent runtime.
-agentImage: ghcr.io/re-cinq/ai-agent@sha256:5c8c9b892704eafc140e7e9fdeb4afe305a9c8223f4085960f6eb4740a949cb9
+agentImage: ghcr.io/re-cinq/ai-agent@sha256:73e3a7859e47c9db09014583b31ec3dfdf75d54ac3cd407fd2f0e1bf2b7a78df
 
 # The agent CLI each vendor's init installs, published in the agent-subsystem-versions
 # ConfigMap. Set by scripts/pin-image-digests.sh from the D pins; a unit test holds them equal.
@@ -25,6 +25,11 @@ batch:
 # controller's `get` on agent-secrets, which this switch grants.
 modelCatalog:
   enabled: false
+# Run pods may reach GKE's metadata server, to call a cloud API as their own Workload
+# Identity (gemini-cli on Vertex AI, when agent-secrets holds GOOGLE_GENAI_USE_VERTEXAI).
+# Only on GKE with Workload Identity: elsewhere that endpoint hands out the node's credentials.
+runPods:
+  gkeMetadataServer: false
 realtime:
   enabled: false
 webhooks:

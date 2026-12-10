@@ -9,6 +9,12 @@ the npm package versions.
 ### Added
 
 - **A run can restart on a fallback model when its agent CLI fails.** `modelFallback` is a new optional field next to `model`, on `AgentDefinition.spec` and, for one run, on `Agent.spec`. When the `agent` container exits with a code from 1 to 127 other than 124, the controller starts a second Job, `agent-job-<agent>-fallback`, on that model, which may be another vendor's, and sets `status.modelFallback: true`; `jobName`, `exitCode`, `output` and `failureReason` then describe the second run. A deadline, an evicted or cancelled pod, a failed init container and a failed pull request delivery do not start it, and it happens once. `modelFallback` is refused with `execution: realtime` and when the fallback model's vendor cannot run the recipe's `mcp_servers`. See [Fallback model](https://re-cinq.github.io/ai-agent-subsystem/concepts/agent-runtime/#fallback-model). (#417)
+
+## v0.21.6
+
+### Added
+
+- **Gemini runs can call Vertex AI as the run pod's own Google identity.** When `agent-secrets` holds `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`, gemini runs get them as optional env vars and gemini-cli calls Vertex AI instead of the Gemini API, with no API key; `GEMINI_API_KEY` becomes optional in the pod. A definition's own value for one of them wins. The chart's new `runPods.gkeMetadataServer` (off by default) lets run pods reach GKE's metadata server for their Workload Identity token; turn it on only on GKE with Workload Identity, where that server never hands out the node's credentials. Unset, nothing changes.
 - **Codex and the ModelCatalog probe pass an API gateway that takes the Foundry key only in a header of its own.** Such a gateway, for example Azure API Management, refuses `Authorization: Bearer` and `api-key`, so Codex runs and the catalog's probes were answered `401`. Two optional `agent-secrets` entries name the header: `AZURE_OPENAI_API_KEY_HEADER` (Codex writes `env_http_headers` in place of `env_key` in its provider block, and the probe sends the key in that header) and `ANTHROPIC_FOUNDRY_API_KEY_HEADER` (the probe only; Claude Code sends `x-api-key` on Foundry by itself). Unset, nothing changes. See [Behind an API gateway](https://re-cinq.github.io/ai-agent-subsystem/tasks/run-on-foundry/#behind-an-api-gateway).
 
 ### Fixed
