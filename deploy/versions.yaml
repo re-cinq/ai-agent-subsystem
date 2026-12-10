@@ -10,7 +10,7 @@ metadata:
   labels:
     agents.re-cinq.com/component: versions
 data:
-  version: "0.21.5"
+  version: "0.21.6"
   claude-cli: "2.1.329"
   codex-cli: "0.167.1"
   gemini-cli: "0.62.0"

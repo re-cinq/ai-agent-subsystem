@@ -6,6 +6,8 @@ the npm package versions.
 
 ## Unreleased
 
+## v0.21.6
+
 ### Added
 
 - **Gemini runs can call Vertex AI as the run pod's own Google identity.** When `agent-secrets` holds `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`, gemini runs get them as optional env vars and gemini-cli calls Vertex AI instead of the Gemini API, with no API key; `GEMINI_API_KEY` becomes optional in the pod. A definition's own value for one of them wins. The chart's new `runPods.gkeMetadataServer` (off by default) lets run pods reach GKE's metadata server for their Workload Identity token; turn it on only on GKE with Workload Identity, where that server never hands out the node's credentials. Unset, nothing changes.
