@@ -2107,6 +2107,26 @@ unittest
 
 unittest
 {
+	// A fallback run on gemini-3.1-pro-preview, from a claude-sonnet-4-6 recipe, runs the gemini CLI with that model in AGENT_MODEL.
+	import std.algorithm : map;
+	import std.array : array;
+
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	definition.spec.model = "claude-sonnet-4-6";
+	definition.spec.modelFallback = "gemini-3.1-pro-preview";
+	agent.status.modelFallback = true;
+
+	auto container = agentContainer(buildJob(agent, station, definition, "img"));
+	auto argv = container["command"].get!(Json[]).map!(arg => arg.get!string).array;
+
+	[argv[2], envValue(container, envModel)].should.equal(["gemini", "gemini-3.1-pro-preview"]);
+}
+
+unittest
+{
 	// The init container clones into the workspace and the agent container edits it —
 	// the two are separate filesystems unless the workspace is a shared volume, so
 	// without one the clone vanishes when init exits and the agent finds no repo.

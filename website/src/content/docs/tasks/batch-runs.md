@@ -382,7 +382,8 @@ reconcile as the timeout, the result wins and no fallback starts.
 
 A definition's [`modelFallback`](../concepts/agent-runtime.md#fallback-model) is not used for the
 batch request. It applies to the fallback Job: if the agent CLI fails there, the run restarts once
-on that model.
+on that model. The batch itself is still deleted at the provider it was submitted to, whichever
+vendor the fallback model routes to.
 
 ## Concurrency and polling
 
