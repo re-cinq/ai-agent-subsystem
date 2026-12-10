@@ -296,6 +296,53 @@ the run saves starts at this run. A run that was resumed and fails later is not 
 neither is a run that received `SIGTERM` or `SIGINT`. Only batch runs do this; a
 [realtime session](../tasks/realtime-sessions.md) resuming a session its CLI refuses still fails.
 
+## Fallback model
+
+A recipe can name a second model for the case where the first one fails the run:
+
+```yaml
+spec:
+  model: claude-sonnet-4-6
+  modelFallback: gemini-3.1-flash-lite
+```
+
+`modelFallback` is optional, on the AgentDefinition and, for one run, on the Agent, whose value
+wins. When the run's Job fails because the agent CLI failed, the controller starts a second Job for
+the same Agent with `modelFallback` in place of `model`. The Agent stays `Running` and
+`status.modelFallback` becomes `true`.
+
+The agent CLI failed when the `agent` container ended with an exit code from 1 to 127 other than
+124. These failures do not start the second run:
+
+| The run failed because | What the controller sees |
+| --- | --- |
+| the run deadline passed | exit code 124 from the supervisor, or the Job's `DeadlineExceeded` |
+| the pod was evicted, drained, cancelled or out of memory | an exit code of 128 or more, or no pod to read |
+| the init container failed | the `agent` container never ran |
+| the pull request delivery failed | the agent itself exited 0 |
+| the recipe cannot run | the Agent is `Failed` before any Job is created |
+
+The second run is an ordinary run:
+
+- It is a new Job named `agent-job-<agent>-fallback`, with a new pod: the init container clones the
+  repos again and installs the CLI of the vendor the fallback model routes to. Nothing the first run
+  wrote to its workspace is carried over.
+- The Station's `deadlineMinutes` applies to it from when it is created.
+- The Agent already holds its Station slot, so the second Job does not wait for one.
+- A fallback on another vendor needs that vendor's credentials, like any run on that model.
+- It happens once. If the second run fails, the Agent is `Failed` with the second run's
+  `exitCode`, `output` and `failureReason`.
+
+The first Job and its pod log stay until the Job's time-to-live removes them, so the first failure
+can still be read there. Sinks receive the first run's events, ending in `agent`/`failed`, and
+then the second run's events for the same Agent.
+
+A fallback that could never run fails the Agent up front, with the reason in
+`status.failureReason`: `modelFallback` is refused with `execution: realtime`, where a live session
+is not run twice, and when the fallback model's vendor does not support the recipe's
+`mcp_servers`. For `execution: batch`, `modelFallback` applies to the CLI Job a timed-out batch
+falls back to, never to the batch request.
+
 ## Skills
 
 `resources.skills` names the skills a run gets and `resources.skills_source` is the registry base URL

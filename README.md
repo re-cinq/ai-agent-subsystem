@@ -152,19 +152,19 @@ flowchart LR
     AG -->|controller creates + owns| JB["Job → Pod"]
 ```
 
-- **AgentDefinition** — the recipe: prompt template, model, allowed tools, permissions, output sinks.
+- **AgentDefinition** — the recipe: prompt template, model, an optional fallback model, allowed tools, permissions, output sinks.
 - **Station** — the runtime: a Pod template plus a recipe reference and run-history limits.
 - **Agent** — one run: a Station reference, parameters, the run's own wiring, and a lifecycle `status`.
 
 **Recipe vs run.** An AgentDefinition is reusable by any number of Agents, so what is specific to one
 run goes on the Agent: `spec.repos`, `spec.conversation`, `spec.output` (`sinks`, `select`, `watch`),
-`spec.secrets` and `spec.env`, next to `model`, `parameters` and `files`. Before it builds the Job,
+`spec.secrets` and `spec.env`, next to `model`, `modelFallback`, `parameters` and `files`. Before it builds the Job,
 the controller lays the Agent's values over its AgentDefinition's: a value the Agent sets wins, and
 the recipe's is the default:
 
 | Agent field | Combines with the recipe's value by |
 | --- | --- |
-| `model`, `repos`, `output.sinks`, `output.select` | replacing it when the Agent sets one |
+| `model`, `modelFallback`, `repos`, `output.sinks`, `output.select` | replacing it when the Agent sets one |
 | `conversation` | replacing each of `source`, `id`, `pin` and `headers_secret` the Agent sets |
 | `secrets`, `env`, `output.watch` | replacing the entry with the same `name` (`event` for a watch), keeping and adding the rest |
 

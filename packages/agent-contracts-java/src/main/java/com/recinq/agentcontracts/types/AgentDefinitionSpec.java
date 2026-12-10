@@ -27,6 +27,12 @@ public class AgentDefinitionSpec {
     private String model;
 
     /**
+     * Model id the run restarts on, once, when the agent CLI fails on model.
+     */
+    @JsonProperty("modelFallback")
+    private String modelFallback;
+
+    /**
      * Task template; {placeholder} tokens are filled from an Agent's parameters. Required.
      */
     @JsonProperty("prompt")
@@ -82,6 +88,14 @@ public class AgentDefinitionSpec {
 
     public void setModel(String model) {
         this.model = model;
+    }
+
+    public String getModelFallback() {
+        return modelFallback;
+    }
+
+    public void setModelFallback(String modelFallback) {
+        this.modelFallback = modelFallback;
     }
 
     public String getPrompt() {
@@ -185,6 +199,7 @@ public class AgentDefinitionSpec {
         return other instanceof AgentDefinitionSpec that
             && Objects.equals(description, that.description)
             && Objects.equals(model, that.model)
+            && Objects.equals(modelFallback, that.modelFallback)
             && Objects.equals(prompt, that.prompt)
             && Objects.equals(allowedTools, that.allowedTools)
             && Objects.equals(disallowedTools, that.disallowedTools)
@@ -201,7 +216,7 @@ public class AgentDefinitionSpec {
 
     @Override
     public int hashCode() {
-        return Objects.hash(description, model, prompt, allowedTools, disallowedTools, permissionMode, maxTurns, execution, batch, realtime, resources, output, delivery, toolConfig);
+        return Objects.hash(description, model, modelFallback, prompt, allowedTools, disallowedTools, permissionMode, maxTurns, execution, batch, realtime, resources, output, delivery, toolConfig);
     }
 
     @Override
@@ -209,6 +224,7 @@ public class AgentDefinitionSpec {
         return "AgentDefinitionSpec{"
             + "description=" + description + ", "
             + "model=" + model + ", "
+            + "modelFallback=" + modelFallback + ", "
             + "prompt=" + prompt + ", "
             + "allowedTools=" + allowedTools + ", "
             + "disallowedTools=" + disallowedTools + ", "

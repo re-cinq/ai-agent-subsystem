@@ -26,6 +26,10 @@ Json statusPatch(Decision decision, string jobName, string timestamp, string res
 		status["jobName"] = jobName;
 		status["startedAt"] = timestamp;
 		break;
+	case ActionKind.modelFallbackStart:
+		status["modelFallback"] = true;
+		status["jobName"] = jobName;
+		break;
 	case ActionKind.batchFallbackWait:
 		status["batchFallback"] = true;
 		break;
@@ -329,6 +333,14 @@ unittest
 	(("metadata" in plain) is null).should.equal(true);
 }
 
+unittest // a model fallback start patches Running, modelFallback and the fallback job name, keeping startedAt untouched
+{
+	statusPatch(Decision(ActionKind.modelFallbackStart, Phase.running), "agent-job-run-1-fallback",
+		"2026-06-22T13:00:00Z")
+		.should.equal(parseJsonString(
+			`{"status":{"phase":"Running","modelFallback":true,"jobName":"agent-job-run-1-fallback"}}`));
+}
+
 unittest
 {
 	auto patch = statusPatch(Decision(ActionKind.failMissingRef, Phase.failed, 0,
@@ -569,6 +581,17 @@ unittest // agent status with batch fields parses batchId, batchProvider and bat
 		"status":{"phase":"Running","batchId":"msgbatch_1","batchProvider":"anthropic","batchFallback":true}}`));
 	[agent.status.batchId, agent.status.batchProvider].should.equal(["msgbatch_1", "anthropic"]);
 	agent.status.batchFallback.should.equal(true);
+}
+
+unittest // model fallback parses claude-haiku-4-5 from the agent spec, the definition spec, and true from the agent status
+{
+	auto agent = parseAgent(parseJsonString(`{"metadata":{"name":"run-1"},
+		"spec":{"stationRef":"stn","modelFallback":"claude-haiku-4-5"},
+		"status":{"phase":"Running","modelFallback":true}}`));
+	auto definition = parseAgentDefinition(parseJsonString(`{"metadata":{"name":"d"},"spec":{"prompt":"p",
+		"model":"claude-sonnet-4-6","modelFallback":"claude-haiku-4-5"}}`));
+	[agent.spec.modelFallback, agent.status.modelFallback ? "true" : "false", definition.spec.modelFallback]
+		.should.equal(["claude-haiku-4-5", "true", "claude-haiku-4-5"]);
 }
 
 unittest // adding a finalizer to an Agent without finalizers creates the list holding it

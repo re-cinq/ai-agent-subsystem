@@ -53,6 +53,9 @@ spec:
                 model:
                   type: string
                   description: "Model id for this run; overrides the AgentDefinition's model."
+                modelFallback:
+                  type: string
+                  description: "Fallback model id for this run; overrides the AgentDefinition's modelFallback."
                 targetRepo:
                   type: string
                   description: "GitHub repo in owner/name form."
@@ -265,6 +268,9 @@ spec:
                 batchFallback:
                   type: boolean
                   description: "True once the batch timed out and the fallback Job started."
+                modelFallback:
+                  type: boolean
+                  description: "True once the agent CLI failed and the run restarted on the fallback model."
                 batchCleanupAttempts:
                   type: integer
                   description: "Failed attempts to delete the batch's provider-side objects."
@@ -311,6 +317,9 @@ spec:
                 model:
                   type: string
                   description: "Model id for this run; overrides the AgentDefinition's model."
+                modelFallback:
+                  type: string
+                  description: "Fallback model id for this run; overrides the AgentDefinition's modelFallback."
                 targetRepo:
                   type: string
                   description: "GitHub repo in owner/name form."
@@ -523,6 +532,9 @@ spec:
                 batchFallback:
                   type: boolean
                   description: "True once the batch timed out and the fallback Job started."
+                modelFallback:
+                  type: boolean
+                  description: "True once the agent CLI failed and the run restarted on the fallback model."
                 batchCleanupAttempts:
                   type: integer
                   description: "Failed attempts to delete the batch's provider-side objects."

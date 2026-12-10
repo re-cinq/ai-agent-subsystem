@@ -14,6 +14,7 @@ The recipe. It has a `spec` and no `status`.
 | --- | --- | --- | --- |
 | `description` | string |  | Human summary for operators. |
 | `model` | string | runtime default | Model id, e.g. `claude-sonnet-4-6`. Selects the tool adapter. The [ModelCatalog](./crd-modelcatalog.md) lists the ids the configured keys can run; the value is not checked against it. |
+| `modelFallback` | string | none | Model id the run restarts on, once, when the agent CLI fails on `model`. Any vendor; not checked against the ModelCatalog. Refused with `execution: realtime`, and when its vendor cannot run the recipe's `mcp_servers`: either fails the Agent with the reason instead of starting a Job. See [Fallback model](../concepts/agent-runtime.md#fallback-model). |
 | `prompt` | string |  | Task template; `{placeholder}` tokens filled from Agent `parameters`. |
 | `allowed_tools` | []string |  | Permission rules, e.g. `Bash(npm run test:*)`. |
 | `disallowed_tools` | []string |  | Scoped denials, e.g. `Bash(rm *)`. |

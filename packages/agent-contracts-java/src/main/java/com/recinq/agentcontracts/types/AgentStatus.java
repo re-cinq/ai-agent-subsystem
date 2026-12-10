@@ -67,6 +67,12 @@ public class AgentStatus {
     private Boolean batchFallback;
 
     /**
+     * True once the agent CLI failed and the run restarted on the fallback model.
+     */
+    @JsonProperty("modelFallback")
+    private Boolean modelFallback;
+
+    /**
      * Failed attempts to delete the batch's provider-side objects.
      */
     @JsonProperty("batchCleanupAttempts")
@@ -168,6 +174,14 @@ public class AgentStatus {
         this.batchFallback = batchFallback;
     }
 
+    public Boolean getModelFallback() {
+        return modelFallback;
+    }
+
+    public void setModelFallback(Boolean modelFallback) {
+        this.modelFallback = modelFallback;
+    }
+
     public Integer getBatchCleanupAttempts() {
         return batchCleanupAttempts;
     }
@@ -191,12 +205,13 @@ public class AgentStatus {
             && Objects.equals(batchId, that.batchId)
             && Objects.equals(batchProvider, that.batchProvider)
             && Objects.equals(batchFallback, that.batchFallback)
+            && Objects.equals(modelFallback, that.modelFallback)
             && Objects.equals(batchCleanupAttempts, that.batchCleanupAttempts);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(phase, jobName, startedAt, completedAt, exitCode, output, failureReason, prUrl, sessionId, batchId, batchProvider, batchFallback, batchCleanupAttempts);
+        return Objects.hash(phase, jobName, startedAt, completedAt, exitCode, output, failureReason, prUrl, sessionId, batchId, batchProvider, batchFallback, modelFallback, batchCleanupAttempts);
     }
 
     @Override
@@ -214,6 +229,7 @@ public class AgentStatus {
             + "batchId=" + batchId + ", "
             + "batchProvider=" + batchProvider + ", "
             + "batchFallback=" + batchFallback + ", "
+            + "modelFallback=" + modelFallback + ", "
             + "batchCleanupAttempts=" + batchCleanupAttempts
             + "}";
     }

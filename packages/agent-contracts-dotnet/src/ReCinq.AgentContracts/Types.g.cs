@@ -864,6 +864,13 @@ public sealed class AgentDefinitionSpec
     public string? Model { get; set; }
 
     /// <summary>
+    /// Model id the run restarts on, once, when the agent CLI fails on model.
+    /// </summary>
+    [JsonPropertyName("modelFallback")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModelFallback { get; set; }
+
+    /// <summary>
     /// Task template; {placeholder} tokens are filled from an Agent's parameters.
     /// </summary>
     [JsonPropertyName("prompt")]
@@ -1099,6 +1106,13 @@ public sealed class AgentSpec
     public string? Model { get; set; }
 
     /// <summary>
+    /// Fallback model id for this run; overrides the AgentDefinition's modelFallback.
+    /// </summary>
+    [JsonPropertyName("modelFallback")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModelFallback { get; set; }
+
+    /// <summary>
     /// GitHub repo in owner/name form.
     /// </summary>
     [JsonPropertyName("targetRepo")]
@@ -1237,6 +1251,13 @@ public sealed class AgentStatus
     [JsonPropertyName("batchFallback")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? BatchFallback { get; set; }
+
+    /// <summary>
+    /// True once the agent CLI failed and the run restarted on the fallback model.
+    /// </summary>
+    [JsonPropertyName("modelFallback")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ModelFallback { get; set; }
 
     /// <summary>
     /// Failed attempts to delete the batch's provider-side objects.

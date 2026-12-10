@@ -22,6 +22,9 @@ struct AgentSpec
 	@optional @Description("Model id for this run; overrides the AgentDefinition's model.")
 	string model;
 
+	@optional @Description("Fallback model id for this run; overrides the AgentDefinition's modelFallback.")
+	string modelFallback;
+
 	@optional @Description("GitHub repo in owner/name form.")
 	string targetRepo;
 

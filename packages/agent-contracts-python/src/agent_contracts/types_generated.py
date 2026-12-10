@@ -321,6 +321,9 @@ class AgentDefinitionSpec(_Model):
     model: str | None = Field(default=None, alias="model")
     """Model id (e.g. claude-sonnet-4-6). If omitted, the runtime default is used."""
 
+    model_fallback: str | None = Field(default=None, alias="modelFallback")
+    """Model id the run restarts on, once, when the agent CLI fails on model."""
+
     prompt: str = Field(alias="prompt")
     """Task template; {placeholder} tokens are filled from an Agent's parameters."""
 
@@ -405,6 +408,9 @@ class AgentSpec(_Model):
     model: str | None = Field(default=None, alias="model")
     """Model id for this run; overrides the AgentDefinition's model."""
 
+    model_fallback: str | None = Field(default=None, alias="modelFallback")
+    """Fallback model id for this run; overrides the AgentDefinition's modelFallback."""
+
     target_repo: str | None = Field(default=None, alias="targetRepo")
     """GitHub repo in owner/name form."""
 
@@ -461,6 +467,9 @@ class AgentStatus(_Model):
 
     batch_fallback: bool | None = Field(default=None, alias="batchFallback")
     """True once the batch timed out and the fallback Job started."""
+
+    model_fallback: bool | None = Field(default=None, alias="modelFallback")
+    """True once the agent CLI failed and the run restarted on the fallback model."""
 
     batch_cleanup_attempts: int | None = Field(default=None, alias="batchCleanupAttempts")
     """Failed attempts to delete the batch's provider-side objects."""

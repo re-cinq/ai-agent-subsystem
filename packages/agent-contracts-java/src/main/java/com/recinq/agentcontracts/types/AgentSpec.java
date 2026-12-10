@@ -33,6 +33,12 @@ public class AgentSpec {
     private String model;
 
     /**
+     * Fallback model id for this run; overrides the AgentDefinition's modelFallback.
+     */
+    @JsonProperty("modelFallback")
+    private String modelFallback;
+
+    /**
      * GitHub repo in owner/name form.
      */
     @JsonProperty("targetRepo")
@@ -111,6 +117,14 @@ public class AgentSpec {
 
     public void setModel(String model) {
         this.model = model;
+    }
+
+    public String getModelFallback() {
+        return modelFallback;
+    }
+
+    public void setModelFallback(String modelFallback) {
+        this.modelFallback = modelFallback;
     }
 
     public String getTargetRepo() {
@@ -199,6 +213,7 @@ public class AgentSpec {
             && Objects.equals(stationRef, that.stationRef)
             && Objects.equals(taskId, that.taskId)
             && Objects.equals(model, that.model)
+            && Objects.equals(modelFallback, that.modelFallback)
             && Objects.equals(targetRepo, that.targetRepo)
             && Objects.equals(branch, that.branch)
             && Objects.equals(parameters, that.parameters)
@@ -213,7 +228,7 @@ public class AgentSpec {
 
     @Override
     public int hashCode() {
-        return Objects.hash(stationRef, taskId, model, targetRepo, branch, parameters, files, resumeSession, repos, conversation, output, secrets, env);
+        return Objects.hash(stationRef, taskId, model, modelFallback, targetRepo, branch, parameters, files, resumeSession, repos, conversation, output, secrets, env);
     }
 
     @Override
@@ -222,6 +237,7 @@ public class AgentSpec {
             + "stationRef=" + stationRef + ", "
             + "taskId=" + taskId + ", "
             + "model=" + model + ", "
+            + "modelFallback=" + modelFallback + ", "
             + "targetRepo=" + targetRepo + ", "
             + "branch=" + branch + ", "
             + "parameters=" + parameters + ", "

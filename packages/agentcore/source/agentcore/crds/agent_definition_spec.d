@@ -36,6 +36,9 @@ struct AgentDefinitionSpec
 	@optional @Description("Model id (e.g. claude-sonnet-4-6). If omitted, the runtime default is used.")
 	string model;
 
+	@optional @Description("Model id the run restarts on, once, when the agent CLI fails on model.")
+	string modelFallback;
+
 	@optional @Required @Description("Task template; {placeholder} tokens are filled from an Agent's parameters.")
 	string prompt;
 
@@ -87,7 +90,8 @@ string batchViolation(const AgentDefinitionSpec spec) @safe
 
 /// Why `spec` cannot run as a realtime session, or "" when it can (or is not realtime).
 /// A realtime run resumes the session its Agent names in `resumeSession` and saves under
-/// its own id, so a fixed `resources.conversation.id` or `pin` would fight both.
+/// its own id, so a fixed `resources.conversation.id` or `pin` would fight both, and a
+/// `modelFallback` does not apply.
 string realtimeViolation(const AgentDefinitionSpec spec) @safe
 {
 	if (spec.execution != Execution.realtime)
@@ -96,6 +100,8 @@ string realtimeViolation(const AgentDefinitionSpec spec) @safe
 		return "realtime execution takes the conversation from the Agent's resumeSession, not resources.conversation.id";
 	if (spec.resources.conversation.pin.length)
 		return "realtime execution saves the conversation under its session id, not resources.conversation.pin";
+	if (spec.modelFallback.length)
+		return "modelFallback does not apply to realtime execution";
 	return "";
 }
 
@@ -219,6 +225,20 @@ unittest // a realtime definition with only a conversation source and an interac
 	interactive.resources.conversation = ConversationRef("https://conv.example", "c1");
 
 	[realtimeViolation(realtime), realtimeViolation(interactive)].should.equal(["", ""]);
+}
+
+unittest // a realtime definition with a modelFallback returns the not-applicable reason, without one returns empty
+{
+	AgentDefinitionSpec withFallback;
+	withFallback.execution = Execution.realtime;
+	withFallback.modelFallback = "claude-haiku-4-5";
+	AgentDefinitionSpec withoutFallback;
+	withoutFallback.execution = Execution.realtime;
+
+	[realtimeViolation(withFallback), realtimeViolation(withoutFallback)].should.equal([
+		"modelFallback does not apply to realtime execution",
+		"",
+	]);
 }
 
 @safe unittest // realtime idles out after 15 minutes by default

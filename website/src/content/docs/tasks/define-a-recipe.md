@@ -37,6 +37,9 @@ spec:
   [Prompt templating](../reference/prompt-templating.md).
 - **`permission_mode: auto`** (the default) enforces the `allowed_tools` / `disallowed_tools` lists.
   Use `bypass` to grant all tools.
+- **`modelFallback`** names a second model, for example `modelFallback: claude-haiku-4-5`. When the
+  agent CLI fails on `model`, the run restarts once on it; see
+  [Fallback model](../concepts/agent-runtime.md#fallback-model).
 - **Beyond the minimum**, `resources` can also declare `mcp_servers` (see
   [Connect MCP servers](./connect-mcp-servers.md)), `skills` / `skills_source`
   (a source also supplies the vendor's hook bundle, see

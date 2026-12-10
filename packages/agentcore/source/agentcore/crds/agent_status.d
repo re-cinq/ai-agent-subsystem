@@ -17,5 +17,6 @@ struct AgentStatus
 	@optional @Description("Provider batch id while a batch-executed run is in flight.") string batchId;
 	@optional @Description("Provider the batch was submitted to.") string batchProvider;
 	@optional @Description("True once the batch timed out and the fallback Job started.") bool batchFallback;
+	@optional @Description("True once the agent CLI failed and the run restarted on the fallback model.") bool modelFallback;
 	@optional @Description("Failed attempts to delete the batch's provider-side objects.") int batchCleanupAttempts;
 }

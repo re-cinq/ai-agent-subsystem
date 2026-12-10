@@ -662,6 +662,9 @@ type AgentDefinitionSpec struct {
 	// Model id (e.g. claude-sonnet-4-6). If omitted, the runtime default is used.
 	Model string `json:"model,omitempty"`
 
+	// Model id the run restarts on, once, when the agent CLI fails on model.
+	ModelFallback string `json:"modelFallback,omitempty"`
+
 	// Task template; {placeholder} tokens are filled from an Agent's parameters.
 	Prompt string `json:"prompt"`
 
@@ -948,6 +951,9 @@ type AgentSpec struct {
 	// Model id for this run; overrides the AgentDefinition's model.
 	Model string `json:"model,omitempty"`
 
+	// Fallback model id for this run; overrides the AgentDefinition's modelFallback.
+	ModelFallback string `json:"modelFallback,omitempty"`
+
 	// GitHub repo in owner/name form.
 	TargetRepo string `json:"targetRepo,omitempty"`
 
@@ -1061,6 +1067,9 @@ type AgentStatus struct {
 
 	// True once the batch timed out and the fallback Job started.
 	BatchFallback bool `json:"batchFallback,omitempty"`
+
+	// True once the agent CLI failed and the run restarted on the fallback model.
+	ModelFallback bool `json:"modelFallback,omitempty"`
 
 	// Failed attempts to delete the batch's provider-side objects.
 	BatchCleanupAttempts int32 `json:"batchCleanupAttempts,omitempty"`

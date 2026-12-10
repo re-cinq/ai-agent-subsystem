@@ -6,6 +6,10 @@ the npm package versions.
 
 ## Unreleased
 
+### Added
+
+- **A run can restart on a fallback model when its agent CLI fails.** `modelFallback` is a new optional field next to `model`, on `AgentDefinition.spec` and, for one run, on `Agent.spec`. When the `agent` container exits with a code from 1 to 127 other than 124, the controller starts a second Job, `agent-job-<agent>-fallback`, on that model, which may be another vendor's, and sets `status.modelFallback: true`; `jobName`, `exitCode`, `output` and `failureReason` then describe the second run. A deadline, an evicted or cancelled pod, a failed init container and a failed pull request delivery do not start it, and it happens once. `modelFallback` is refused with `execution: realtime` and when the fallback model's vendor cannot run the recipe's `mcp_servers`. See [Fallback model](https://re-cinq.github.io/ai-agent-subsystem/concepts/agent-runtime/#fallback-model). (#417)
+
 ## v0.21.6
 
 ### Added

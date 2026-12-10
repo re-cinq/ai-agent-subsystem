@@ -65,6 +65,8 @@ enum envMcpServers = "AGENT_MCP_SERVERS";
 // bounded, because the supervisor reads the file into memory to hash and send it.
 enum envMaxUploadBytes = "MAX_UPLOAD_BYTES";
 enum defaultMaxUploadBytes = 64 * 1024 * 1024;
+/// Exit code of a run whose deadline expired, GNU `timeout`'s convention, distinct from any code the agent itself returns.
+enum deadlineExitCode = 124;
 // JSON array of skill names the init fetches into $HOME/.claude/skills for this run.
 enum envSkills = "AGENT_SKILLS";
 // Base URL of the skill/settings registry the init fetches skills + settings from.

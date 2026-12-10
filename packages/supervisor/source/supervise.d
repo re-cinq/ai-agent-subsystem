@@ -15,6 +15,7 @@ import std.process : environment;
 
 import agentcore.vendors.select : agentForModel, validatedProviderEnv;
 import std.file : exists;
+public import agentcore.core.env : deadlineExitCode;
 import agentcore.core.env : defaultExitGraceMs, defaultMaxUploadBytes, defaultSinkFlushMs, defaultWorkspace,
 	envAgentName, envConversationId, envConversationPin, envConversationSource, envDeadlineMs, envExitGraceMs,
 	envDelivery, envMaxUploadBytes, envModel, envProvider, envSelect, envSinkFlushMs, envWatch, envWorkspace;
@@ -51,10 +52,6 @@ enum drainDeadline = 2000.msecs;
 /// Prefix on every forwarded agent stderr line, so the pod log distinguishes the agent's
 /// diagnostics from the supervisor's own and from the JSONL events on stdout.
 private enum agentStderrTag = "[agent] ";
-
-/// Exit code reported when the run deadline expires — GNU `timeout`'s convention, and
-/// distinct from any code the agent itself could return.
-enum deadlineExitCode = 124;
 
 /// PID of the spawned agent, shared with the signal handler; 0 before the spawn and
 /// once the agent is reaped, when the number may already belong to another process.

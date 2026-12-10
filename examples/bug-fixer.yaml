@@ -17,6 +17,7 @@ metadata:
 spec:
   description: Fix a referenced bug on a repository branch with the smallest change.
   model: claude-sonnet-4-6
+  modelFallback: claude-haiku-4-5   # the run restarts once on this model when the agent CLI fails
   prompt: |
     Fix bug {ticket} on repository {repo}, branch {branch}.
     Make the smallest change that resolves the issue and keep the tests green.

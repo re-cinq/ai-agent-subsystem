@@ -6,7 +6,7 @@ import agentcore.crds.mcp_server : mcpViolation;
 import agentcore.crds.agent_definition_spec : AgentDefinitionSpec, batchViolation, realtimeViolation;
 import agentcore.crds.station : Station;
 import agentcore.reconcile.concurrency : effectiveMaxRuns, oldestRunningRun, stationAtCapacity;
-import agentcore.kube.jobs : jobNameFor, safeName;
+import agentcore.kube.jobs : runJobName, safeName;
 import agentcore.kube.jobspec : buildJob, buildRunDisruptionBudget, labelAgentDefinition, labelStation, runRecipe,
 	templateViolation;
 import agentcore.batch.provider : batchCleanupFinalizer, batchSettleMinutes, maxBatchCleanupAttempts, BatchNotSettled,
@@ -30,7 +30,7 @@ import agentcore.kube.jsonbody : batchCleanupAttemptsPatch, addFinalizerPatch, b
 import agentcore.kube.kubeclient : KubeClient, NotFound, PodResult;
 import agentcore.reconcile.prune : agentsToPrune;
 import agentcore.reconcile.reconcile : ActionKind, BatchRun, batchPolled, batchTimedOut, cancelsBatch,
-	coherentExitCode, decide, Decision, JobOutcome, JobState;
+	agentCliFailed, coherentExitCode, decide, Decision, JobOutcome, JobState;
 import agentcore.core.types : Phase;
 import agentcore.vendors.select : agentForModel;
 import agentcore.output.event : EventSource;
@@ -89,7 +89,10 @@ ReconcileEffect reconcileAgent(KubeClient client, string ns, Agent agent, string
 		cached, batchConfig, agent.status.jobName, realtimeConfig);
 	if (batchCleanupDue(agent))
 	{
-		resolveRefs(client, ns, agent, run.station, run.definition);
+		// The batch was submitted on the recipe's own model, before any model fallback.
+		auto submitted = agent;
+		submitted.status.modelFallback = false;
+		resolveRefs(client, ns, submitted, run.station, run.definition);
 		ReconcileEffect released;
 		released.batchCleanupFailed = run.releaseBatch();
 		return released;
@@ -120,16 +123,30 @@ ReconcileEffect reconcileAgent(KubeClient client, string ns, Agent agent, string
 		// outcome and stay Running forever. The Job name is derived from the Agent name,
 		// so fall back to it and let observeJob resolve the run or report it terminal.
 		if (run.jobName.length == 0)
-			run.jobName = jobNameFor(agent.metadata.name);
+			run.jobName = runJobName(agent);
 		outcome = observeJob(client, ns, run.jobName);
 	}
+
+	const fallbackAvailable = modelFallbackAvailable(client, ns, agent, outcome, run);
 
 	return run.apply(decide(phase, refsResolved, observesJob, outcome, atCapacity,
 		run.station.spec.concurrencyPolicy,
 		runViolation(agent, run.definition.spec, run.station.spec.template_, batchConfig.providers !is null,
 			realtimeConfig.enabled),
 		BatchRun(run.definition.spec.execution == Execution.batch, agent.status.batchId,
-			agent.status.batchFallback, awaitingFallbackJob)));
+			agent.status.batchFallback, awaitingFallbackJob),
+		fallbackAvailable));
+}
+
+/// Whether a failed run may restart on a fallback model: its agent CLI failed, it is not
+/// already the fallback run, and its resolved recipe names a fallback. The refs are resolved
+/// only then, as a Running Agent needs them for nothing else.
+private bool modelFallbackAvailable(KubeClient client, string ns, Agent agent, JobOutcome outcome,
+	ref AgentReconcile run)
+{
+	return outcome.agentFailed && !agent.status.modelFallback
+		&& resolveRefs(client, ns, agent, run.station, run.definition)
+		&& run.definition.spec.modelFallback.length > 0;
 }
 
 /// How the controller runs realtime Agents: the key it derives each run's prompt token
@@ -195,6 +212,9 @@ private struct AgentReconcile
 		case ActionKind.startRun:
 		case ActionKind.batchFallbackStart:
 			return startJob(decision, "");
+		case ActionKind.modelFallbackStart:
+			agent.status.modelFallback = true;
+			return startJob(decision, "");
 		case ActionKind.replaceRun:
 			const preempted = oldestRunningRun(cached, agent.spec.stationRef);
 			client.deleteAgent(ns, preempted, resourceVersionByName(cached, preempted));
@@ -236,8 +256,10 @@ private struct AgentReconcile
 	}
 
 	/// Create the run's disruption budget and Job, and record it. The budget goes first so
-	/// the pod is covered from the moment it is scheduled. Only a Pending Agent's start
-	/// adds a run to the Station; a batch Agent falling back to a Job already counts as Running.
+	/// the pod is covered from the moment it is scheduled; a model fallback's second Job
+	/// finds it already there. Only a Pending Agent's start adds a run to the Station; a
+	/// batch Agent falling back to a Job, or a run restarting on its fallback model, already
+	/// counts as Running.
 	private ReconcileEffect startJob(Decision decision, string preempted)
 	{
 		const token = definition.spec.execution == Execution.realtime
@@ -245,7 +267,7 @@ private struct AgentReconcile
 		auto job = buildJob(agent, station, definition, agentImage, token);
 		client.createPodDisruptionBudget(ns, buildRunDisruptionBudget(agent));
 		client.createJob(ns, job);
-		patch(statusPatch(decision, jobNameFor(agent.metadata.name), now, agent.metadata.resourceVersion));
+		patch(statusPatch(decision, runJobName(agent), now, agent.metadata.resourceVersion));
 		return ReconcileEffect(agent.status.phase == Phase.pending, preempted, decision);
 	}
 
@@ -495,9 +517,10 @@ private enum batchDisabledReason = "batch execution is disabled on this controll
 /// Why the Agent cannot run its resolved recipe, or "": the recipe's own batch or realtime
 /// violation, else a `resumeSession` the recipe cannot honour, else a realtime recipe on a
 /// controller without a signing key, else a Station template the run pod cannot be built
-/// from, else, for a non-batch recipe, its invalid `resources.mcp_servers`, else a batch
-/// recipe on a controller without batch providers (`BATCH_ENABLED` unset), else per-run
-/// input files, which a batch request has no workspace to download into.
+/// from, else, for a non-batch recipe, its invalid `resources.mcp_servers` for the model
+/// or its `modelFallback`, else a batch recipe on a controller without batch providers
+/// (`BATCH_ENABLED` unset), else per-run input files, which a batch request has no
+/// workspace to download into.
 private string runViolation(const Agent agent, const AgentDefinitionSpec recipe, Json stationTemplate,
 	bool batchEnabled, bool realtimeEnabled)
 {
@@ -515,12 +538,24 @@ private string runViolation(const Agent agent, const AgentDefinitionSpec recipe,
 	if (violations.length)
 		return violations[0];
 	if (recipe.execution != Execution.batch)
-		return mcpViolation(recipe.resources.mcpServers, agentForModel(recipe.model).name);
+		return modelMcpViolation(recipe);
 	if (!batchEnabled)
 		return batchDisabledReason;
 	if (agent.spec.files.length == 0)
 		return "";
 	return "batch execution does not support files";
+}
+
+/// Why the recipe's model cannot run its `resources.mcp_servers`, else why its `modelFallback`
+/// model cannot (prefixed `modelFallback: `), or "".
+private string modelMcpViolation(const AgentDefinitionSpec recipe)
+{
+	const servers = recipe.resources.mcpServers;
+	const modelViolation = mcpViolation(servers, agentForModel(recipe.model).name);
+	if (modelViolation.length || recipe.modelFallback.length == 0)
+		return modelViolation;
+	const fallbackViolation = mcpViolation(servers, agentForModel(recipe.modelFallback).name);
+	return fallbackViolation.length ? "modelFallback: " ~ fallbackViolation : "";
 }
 
 private enum realtimeDisabledReason = "realtime execution is disabled on this controller";
@@ -594,6 +629,7 @@ private void enrichFromPod(KubeClient client, string ns, string jobName, ref Job
 		if (podName.length == 0)
 			return markOutputUnavailable(outcome);
 		const pod = client.podResult(ns, podName);
+		outcome.agentFailed = outcome.state == JobState.failed && agentCliFailed(pod.exitCode, outcome.reason);
 		outcome.exitCode = coherentExitCode(outcome.state, pod.exitCode);
 		outcome.output = pod.log;
 		outcome.sessionId = lastSessionId(pod.log);
@@ -665,6 +701,7 @@ version (unittest)
 	import agentcore.reconcile.reconcile : JobState;
 	import agentcore.batch.provider : BatchNotSettled, BatchPoll;
 	import agentcore.core.vendor : Vendor;
+	import agentcore.kube.jobs : jobNameFor;
 
 	/// The JSON patch removing the batch-cleanup finalizer when it is the Agent's only one.
 	Json removeFirstFinalizer()
@@ -893,6 +930,40 @@ version (unittest)
 		agent.status.phase = Phase.pending;
 		return agent;
 	}
+
+	/// A Running Agent labelled like `pendingAgent`, on the first Job its name derives.
+	private Agent runningAgent(string name)
+	{
+		auto agent = pendingAgent(name, "stn");
+		agent.status.phase = Phase.running;
+		agent.status.jobName = jobNameFor(name);
+		return agent;
+	}
+
+	/// A client whose Station "stn" runs definition "def", and whose Job failed with the
+	/// agent CLI exiting 42.
+	private FakeKubeClient clientWithFailedCli()
+	{
+		auto client = new FakeKubeClient;
+		client.outcome = JobOutcome(JobState.failed, 1, "BackoffLimitExceeded", "");
+		client.podNameValue = "agent-job-run-6-xyz";
+		client.podResultValue = PodResult(42, "boom in the log");
+		client.station.metadata.name = "stn";
+		client.station.spec.agentDefRef = "def";
+		return client;
+	}
+
+	/// The `--model` argument of `job`'s agent container.
+	private string agentModelArg(Json job)
+	{
+		import std.algorithm : countUntil, find, map;
+		import std.array : array;
+
+		auto containers = job["spec"]["template"]["spec"]["containers"].get!(Json[]);
+		auto argv = containers.find!(container => container["name"].get!string == "agent")[0]["command"]
+			.get!(Json[]).map!(arg => arg.get!string).array;
+		return argv[argv.countUntil("--model") + 1];
+	}
 }
 
 unittest // an unlabelled Pending Agent of Station stn is labelled stn/def and starts nothing yet
@@ -1029,6 +1100,33 @@ unittest // an exec definition with mcp_servers fails Pending with the violation
 	client.createdJobs.length.should.equal(0);
 	client.statusPatches[0]["status"]["failureReason"].get!string.should
 		.equal("the exec model does not support resources.mcp_servers");
+}
+
+unittest // a claude definition whose codex modelFallback cannot run its sse mcp server fails Pending naming modelFallback, no Job
+{
+	import agentcore.crds.enums : McpTransport;
+	import agentcore.crds.mcp_server : McpServer;
+
+	auto client = new FakeKubeClient;
+	client.station.metadata.name = "stn";
+	client.station.spec.agentDefRef = "def";
+	client.definition.spec.model = "claude-sonnet-4-6";
+	client.definition.spec.modelFallback = "gpt-5-codex";
+	client.definition.spec.resources.mcpServers = [
+		McpServer("events", McpTransport.sse, "", null, "https://x", ""),
+	];
+
+	reconcileAgent(client, "ai-agents", pendingAgent("run-3f", "stn"), "img", "2026-06-22T12:00:00Z", null);
+
+	[
+		client.createdJobs.length.to!string,
+		client.statusPatches[0]["status"]["phase"].get!string,
+		client.statusPatches[0]["status"]["failureReason"].get!string,
+	].should.equal([
+		"0",
+		"Failed",
+		`modelFallback: resources.mcp_servers "events": codex does not support sse, use http`,
+	]);
 }
 
 unittest
@@ -1255,6 +1353,129 @@ unittest
 
 unittest
 {
+	// A Running run whose agent CLI failed with exit 42 restarts on the definition's modelFallback claude-haiku-4-5, in a "-fallback" Job.
+	auto client = clientWithFailedCli();
+	client.definition.spec.model = "claude-sonnet-4-6";
+	client.definition.spec.modelFallback = "claude-haiku-4-5";
+	auto agent = runningAgent("run-6");
+	agent.metadata.resourceVersion = "77";
+
+	reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T12:00:00Z", null);
+
+	const fallbackJobName = jobNameFor("run-6-fallback");
+	[client.createdJobs.length, client.statusPatches.length].should.equal([1, 1]);
+	[client.createdJobs[0]["metadata"]["name"].get!string, agentModelArg(client.createdJobs[0])]
+		.should.equal([fallbackJobName, "claude-haiku-4-5"]);
+	client.statusPatches.should.equal([parseJsonString(`{
+		"metadata":{"resourceVersion":"77"},
+		"status":{"phase":"Running","modelFallback":true,"jobName":"` ~ fallbackJobName ~ `"}}`)]);
+}
+
+unittest
+{
+	// A failed Running run does not restart, and fails once with no new Job, when there is no modelFallback, the fallback run itself
+	// failed, the Job hit its deadline, the supervisor deadline (exit 124) fired, the agent never ran (exit 0), or the Station is gone.
+	struct Result
+	{
+		size_t jobs;
+		size_t patches;
+		string phase;
+		string reason;
+	}
+
+	static Result runFailedRun(void delegate(FakeKubeClient, ref Agent) customize)
+	{
+		auto client = clientWithFailedCli();
+		client.definition.spec.modelFallback = "claude-haiku-4-5";
+		auto agent = runningAgent("run-6");
+		customize(client, agent);
+
+		reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T12:00:00Z", null);
+
+		return Result(client.createdJobs.length, client.statusPatches.length,
+			client.statusPatches[0]["status"]["phase"].get!string,
+			client.statusPatches[0]["status"]["failureReason"].get!string);
+	}
+
+	const failed = (string reason) => Result(0, 1, "Failed", reason);
+
+	[
+		runFailedRun((client, ref agent) { client.definition.spec.modelFallback = ""; }),
+		runFailedRun((client, ref agent) {
+			agent.status.modelFallback = true;
+			agent.status.jobName = "agent-job-run-6-fallback";
+		}),
+		runFailedRun((client, ref agent) {
+			client.outcome = JobOutcome(JobState.failed, 1,
+				"DeadlineExceeded: Job was active longer than specified deadline", "");
+			client.podResultValue = PodResult(1, "boom in the log");
+		}),
+		runFailedRun((client, ref agent) { client.podResultValue = PodResult(124, "boom in the log"); }),
+		runFailedRun((client, ref agent) { client.podResultValue = PodResult(0, "boom in the log"); }),
+		runFailedRun((client, ref agent) { client.stationMissing = true; }),
+	].should.equal([
+		failed("BackoffLimitExceeded"),
+		failed("BackoffLimitExceeded"),
+		failed("DeadlineExceeded: Job was active longer than specified deadline"),
+		failed("BackoffLimitExceeded"),
+		failed("BackoffLimitExceeded"),
+		failed("BackoffLimitExceeded"),
+	]);
+}
+
+unittest
+{
+	// A failed run (exit 42) restarts on the Agent's own spec.modelFallback claude-haiku-4-5 when the definition names none.
+	auto client = clientWithFailedCli();
+	client.definition.spec.model = "claude-sonnet-4-6";
+	auto agent = runningAgent("run-6");
+	agent.spec.modelFallback = "claude-haiku-4-5";
+
+	reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T12:00:00Z", null);
+
+	client.createdJobs.length.should.equal(1);
+	agentModelArg(client.createdJobs[0]).should.equal("claude-haiku-4-5");
+}
+
+unittest
+{
+	// After the restart of run-6 on its modelFallback, the disruption budget still carries the first Job's name.
+	import std.algorithm : map;
+	import std.array : array;
+
+	auto client = clientWithFailedCli();
+	client.definition.spec.modelFallback = "claude-haiku-4-5";
+
+	reconcileAgent(client, "ai-agents", runningAgent("run-6"), "img", "2026-06-22T12:00:00Z", null);
+
+	client.createdBudgets.map!(budget => budget["metadata"]["name"].get!string).array
+		.should.equal([jobNameFor("run-6")]);
+}
+
+unittest
+{
+	// A fallback run (run-6 on the "-fallback" Job) that succeeds ends Succeeded with that Job's name and log, starting no Job.
+	auto client = new FakeKubeClient;
+	client.outcome = JobOutcome(JobState.succeeded);
+	client.podNameValue = "agent-job-run-6-fallback-xyz";
+	client.podResultValue = PodResult(0, "fallback log");
+	client.station.metadata.name = "stn";
+	client.station.spec.agentDefRef = "def";
+	client.definition.spec.modelFallback = "claude-haiku-4-5";
+	auto agent = runningAgent("run-6");
+	agent.status.modelFallback = true;
+	agent.status.jobName = jobNameFor("run-6-fallback");
+
+	reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T12:00:00Z", null);
+
+	client.createdJobs.length.should.equal(0);
+	client.statusPatches.should.equal([parseJsonString(`{"status":{"phase":"Succeeded","exitCode":0,
+		"output":"fallback log","jobName":"` ~ jobNameFor("run-6-fallback") ~ `",
+		"completedAt":"2026-06-22T12:00:00Z"}}`)]);
+}
+
+unittest
+{
 	// Running + Job succeeded but the run pod was GC'd before readback -> still
 	// Succeeded, but status carries a clear reason instead of a silently empty output.
 	auto client = new FakeKubeClient;
@@ -1387,6 +1608,21 @@ unittest
 	client.statusPatches[0]["status"]["jobName"].get!string.should.equal("agent-job-run-11");
 }
 
+unittest // a fallback run whose status lost its jobName is observed under, and records, the "-fallback" Job's name
+{
+	auto client = new FakeKubeClient;
+	client.jobMissing = true;
+	client.station.metadata.name = "stn";
+	auto agent = runningAgent("run-11");
+	agent.status.modelFallback = true;
+	agent.status.jobName = "";
+
+	reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T12:00:00Z", null);
+
+	client.statusPatches.length.should.equal(1);
+	client.statusPatches[0]["status"]["jobName"].get!string.should.equal(jobNameFor("run-11-fallback"));
+}
+
 unittest // pending agent whose batch definition sets allowed_tools goes Failed with that reason and no Job
 {
 	import agentcore.crds.enums : Execution;
@@ -1474,6 +1710,24 @@ unittest // running claude batch agent whose poll errored patches Failed with th
 
 	client.statusPatches[0]["status"]["phase"].get!string.should.equal("Failed");
 	client.statusPatches[0]["status"]["failureReason"].should.equal(Json(providers.provider.pollResult.error));
+}
+
+unittest // running claude batch agent with a modelFallback whose poll errored patches Failed and starts no Job
+{
+	import agentcore.batch.anthropic : parsePoll;
+
+	auto client = batchClient("claude-sonnet-4-6");
+	client.definition.spec.modelFallback = "claude-haiku-4-5";
+	auto providers = FakeBatchProviders(new FakeBatchProvider);
+	providers.provider.pollResult = parsePoll(parseJsonString(import("batch/anthropic-batch-ended.json")),
+		import("batch/anthropic-result-errored.json"));
+
+	reconcileAgent(client, "ai-agents", runningBatchAgent("run-b"), "img", "2026-06-22T12:05:00Z", null,
+		BatchConfig(&providers.make));
+
+	client.createdJobs.length.should.equal(0);
+	client.statusPatches.length.should.equal(1);
+	client.statusPatches[0]["status"]["phase"].get!string.should.equal("Failed");
 }
 
 unittest // running claude batch agent whose poll is pending patches nothing
@@ -1565,6 +1819,28 @@ unittest // fallen-back batch agent whose Job succeeded completes Succeeded from
 	providers.vendors.length.should.equal(0);
 	client.statusPatches[0]["status"]["phase"].get!string.should.equal("Succeeded");
 	client.statusPatches[0]["status"]["output"].get!string.should.equal("job log");
+}
+
+unittest // fallen-back batch agent whose Job's agent CLI failed with exit 42 restarts on its modelFallback in the "-fallback" Job
+{
+	auto client = batchClient("claude-sonnet-4-6");
+	client.station.spec.template_ = parseJsonString(`{"spec":{"containers":[{"name":"agent","image":"node:22"}]}}`);
+	client.definition.spec.modelFallback = "claude-haiku-4-5";
+	client.outcome = JobOutcome(JobState.failed, 1, "BackoffLimitExceeded", "");
+	client.podNameValue = "agent-job-run-b-abc";
+	client.podResultValue = PodResult(42, "boom in the log");
+	auto providers = FakeBatchProviders(new FakeBatchProvider);
+	auto agent = runningBatchAgent("run-b");
+	agent.status.batchFallback = true;
+	agent.status.jobName = jobNameFor("run-b");
+
+	reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T13:00:00Z", null, BatchConfig(&providers.make));
+
+	const fallbackJobName = jobNameFor("run-b-fallback");
+	[client.createdJobs.length, client.statusPatches.length].should.equal([1, 1]);
+	client.createdJobs[0]["metadata"]["name"].get!string.should.equal(fallbackJobName);
+	client.statusPatches.should.equal([parseJsonString(`{
+		"status":{"phase":"Running","modelFallback":true,"jobName":"` ~ fallbackJobName ~ `"}}`)]);
 }
 
 unittest // timed-out fallback batch whose poll succeeded completes Succeeded without cancel or Job
@@ -1699,6 +1975,29 @@ unittest // timed-out batch with onTimeout fallback starts its Job, then cleans 
 
 	client.createdJobs.length.should.equal(1);
 	client.calls.should.equal(["patchAgentStatus", "cleanup msgbatch_1", "patchAgent"]);
+}
+
+unittest // failed claude batch Agent that restarted on a gemini modelFallback cleans up msgbatch_1 at the claude provider
+{
+	import agentcore.crds.secret_ref : SecretRef;
+
+	auto client = batchClient("claude-sonnet-4-6");
+	client.definition.spec.modelFallback = "gemini-3.1-pro-preview";
+	client.definition.spec.resources.secrets ~= SecretRef("GEMINI_API_KEY", "gemini-key");
+	client.secrets["agent-secrets/gemini-key"] = "gemini-test";
+	auto providers = FakeBatchProviders(new FakeBatchProvider);
+	auto agent = runningBatchAgent("run-b");
+	agent.status.phase = Phase.failed;
+	agent.status.batchFallback = true;
+	agent.status.modelFallback = true;
+	agent.status.jobName = jobNameFor("run-b-fallback");
+	agent.metadata.finalizers = [batchCleanupFinalizer];
+
+	reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T12:10:00Z", null, BatchConfig(&providers.make));
+
+	providers.vendors.should.equal([Vendor.claude]);
+	providers.apiKeys.should.equal(["sk-ant-test"]);
+	providers.provider.cleaned.should.equal(["msgbatch_1"]);
 }
 
 unittest // deleted Agent with an in-flight batch cancels, cleans up msgbatch_1, then removes the finalizer without polling
@@ -2321,6 +2620,27 @@ unittest // pending realtime agent on a controller without a signing key goes Fa
 {
 	realtimeOutcome((ref s) { realtimeFrom(s); }, "", RealtimeConfig.init)["failureReason"].get!string
 		.should.equal("realtime execution is disabled on this controller");
+}
+
+unittest // pending realtime agent whose own spec.modelFallback is claude-haiku-4-5 goes Failed "modelFallback does not apply to realtime execution" with no Job
+{
+	auto client = new FakeKubeClient;
+	client.station.metadata.name = "stn";
+	client.station.spec.agentDefRef = "def";
+	client.station.spec.template_ = parseJsonString(`{"spec":{"containers":[{"name":"agent"}]}}`);
+	client.definition.spec.model = "claude-sonnet-4-6";
+	client.definition.spec.prompt = "Fix it";
+	realtimeFrom(client.definition.spec);
+	auto agent = pendingAgent("run-rt", "stn");
+	agent.spec.modelFallback = "claude-haiku-4-5";
+
+	reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T12:00:00Z", null, BatchConfig.init,
+		RealtimeConfig("key"));
+
+	client.createdJobs.length.should.equal(0);
+	client.statusPatches.should.equal([parseJsonString(`{"status":{"phase":"Failed",
+		"failureReason":"modelFallback does not apply to realtime execution",
+		"completedAt":"2026-06-22T12:00:00Z"}}`)]);
 }
 
 unittest // pending agent with resumeSession on an interactive definition goes Failed "resumeSession requires realtime execution"
