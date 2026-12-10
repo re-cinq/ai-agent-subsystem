@@ -107,6 +107,18 @@ interface AgentProviderSwitch
 	string[string] providerEnv(string provider) const @safe;
 }
 
+/// An `Agent` whose CLI reaches its models another way than its own key when agent-secrets
+/// holds the entries for it (gemini-cli on Vertex AI, with the pod's Google identity).
+/// Optional. Unlike `AgentProviderSwitch`, it needs no `AGENT_PROVIDER`: the entries are the switch.
+interface AgentOptionalSecrets
+{
+	/// agent-secrets keys the CLI reads; each reaches the pod as an optional env var of the same name.
+	string[] optionalSecrets() const @safe;
+
+	/// The vendor's own key, optional in the pod so a cluster that uses the other way need not hold it.
+	string vendorKey() const @safe;
+}
+
 /// An `Agent` whose CLI holds one process for a whole realtime session, reading each user
 /// turn as a line on stdin. Optional: a vendor without it runs one process per turn.
 interface StdinSession

@@ -1,13 +1,13 @@
 module agentcore.vendors.gemini.agent;
 
 import agentcore.kube.bundle : geminiBypassPolicyPath, geminiExperimentsPath, geminiUserPoliciesDir;
-import agentcore.vendors.base.agent : Agent, AgentEnv, ConversationArgs;
+import agentcore.vendors.base.agent : Agent, AgentEnv, AgentOptionalSecrets, ConversationArgs;
 import agentcore.core.env : defaultWorkspace;
 import agentcore.crds.agent_definition_spec : AgentDefinitionSpec;
 import agentcore.crds.enums : PermissionMode;
 
 /// @google/gemini-cli adapter. Maps the recipe to `gemini --prompt … --output-format stream-json`.
-final class GeminiAgent : Agent, AgentEnv
+final class GeminiAgent : Agent, AgentEnv, AgentOptionalSecrets
 {
 	/// Un-hide the interface's no-conversation convenience overload, which this
 	/// class's own `command` would otherwise shadow.
@@ -16,6 +16,18 @@ final class GeminiAgent : Agent, AgentEnv
 	override string name() const @safe
 	{
 		return "gemini";
+	}
+
+	/// gemini-cli calls Vertex AI instead of the Gemini API when GOOGLE_GENAI_USE_VERTEXAI is
+	/// true, as the Google identity the pod runs under; it then needs no GEMINI_API_KEY.
+	string[] optionalSecrets() const @safe
+	{
+		return ["GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_PROJECT", "GOOGLE_GENAI_USE_VERTEXAI"];
+	}
+
+	string vendorKey() const @safe
+	{
+		return "GEMINI_API_KEY";
 	}
 
 	/// `GEMINI_EXP` names a local experiments file, which gemini-cli reads before it

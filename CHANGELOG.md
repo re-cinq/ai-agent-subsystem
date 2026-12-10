@@ -8,6 +8,7 @@ the npm package versions.
 
 ### Added
 
+- **Gemini runs can call Vertex AI as the run pod's own Google identity.** When `agent-secrets` holds `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`, gemini runs get them as optional env vars and gemini-cli calls Vertex AI instead of the Gemini API, with no API key; `GEMINI_API_KEY` becomes optional in the pod. A definition's own value for one of them wins. The chart's new `runPods.gkeMetadataServer` (off by default) lets run pods reach GKE's metadata server for their Workload Identity token; turn it on only on GKE with Workload Identity, where that server never hands out the node's credentials. Unset, nothing changes.
 - **Codex and the ModelCatalog probe pass an API gateway that takes the Foundry key only in a header of its own.** Such a gateway, for example Azure API Management, refuses `Authorization: Bearer` and `api-key`, so Codex runs and the catalog's probes were answered `401`. Two optional `agent-secrets` entries name the header: `AZURE_OPENAI_API_KEY_HEADER` (Codex writes `env_http_headers` in place of `env_key` in its provider block, and the probe sends the key in that header) and `ANTHROPIC_FOUNDRY_API_KEY_HEADER` (the probe only; Claude Code sends `x-api-key` on Foundry by itself). Unset, nothing changes. See [Behind an API gateway](https://re-cinq.github.io/ai-agent-subsystem/tasks/run-on-foundry/#behind-an-api-gateway).
 
 ### Fixed

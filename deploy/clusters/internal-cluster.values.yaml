@@ -15,3 +15,7 @@ agentImage: ghcr.io/re-cinq/ai-agent@sha256:5c8c9b892704eafc140e7e9fdeb4afe305a9
 # floor's cluster agent reports and checks a visit's model against.
 modelCatalog:
   enabled: true
+# Gemini runs call Vertex AI as the run pods' Workload Identity (re-cinq/infrastructure,
+# projects/internal/lore.tf); agent-secrets holds the GOOGLE_* entries that switch them.
+runPods:
+  gkeMetadataServer: true
