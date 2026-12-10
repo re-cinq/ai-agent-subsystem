@@ -24,7 +24,7 @@ import agentcore.crds.mcp_server : credentials;
 import agentcore.crds.station : Station;
 import agentcore.crds.serialization : toJson;
 import agentcore.vendors.select : agentForModel, agentSetupForModel;
-import agentcore.vendors.base.agent : Agent_ = Agent, AgentEnv, AgentProviderSwitch, AgentSecretAliases, ConversationArgs;
+import agentcore.vendors.base.agent : Agent_ = Agent, AgentEnv, AgentOptionalSecrets, AgentProviderSwitch, AgentSecretAliases, ConversationArgs;
 import agentcore.vendors.realtime : RealtimeArgv, realtimeArgv;
 import agentcore.kube.bundle : bundleRoot, initializerPath, supervisorPath;
 import agentcore.crds.delivery_spec : opensPullRequest;
@@ -820,18 +820,22 @@ private string[string] vendorSecretAliases(const Object vendor) @safe
 }
 
 /// The agent-secrets keys a vendor offers a pod: `secrets` for another provider, its key header included, and its own `vendorKey`.
+/// `switched` when the provider is chosen by `AGENT_PROVIDER`, which is then offered too.
 private struct ProviderSecretKeys
 {
 	string[] secrets;
 	string vendorKey;
+	bool switched;
 }
 
-/// The secret keys the vendor's CLI needs for another provider; `.init` for a vendor without the hook.
+/// The secret keys the vendor's CLI needs for another provider; `.init` for a vendor without either hook.
 private ProviderSecretKeys vendorProviderSecrets(const Object vendor) @safe
 {
-	auto withProvider = cast(const AgentProviderSwitch) vendor;
-	return withProvider is null ? ProviderSecretKeys.init
-		: ProviderSecretKeys(withProvider.providerSecrets ~ withProvider.keyHeaderSecret, withProvider.vendorKey);
+	if (auto withProvider = cast(const AgentProviderSwitch) vendor)
+		return ProviderSecretKeys(withProvider.providerSecrets ~ withProvider.keyHeaderSecret, withProvider.vendorKey, true);
+	if (auto withOptional = cast(const AgentOptionalSecrets) vendor)
+		return ProviderSecretKeys(withOptional.optionalSecrets.dup, withOptional.vendorKey);
+	return ProviderSecretKeys.init;
 }
 
 /// Whether the recipe sets `name` itself, as an env variable or a secret.
@@ -1022,10 +1026,10 @@ private Json runEnv(Agent agent, Station station, AgentDefinitionSpec recipe,
 	// is offered its provider keys unconditionally; optional refs resolve to nothing when
 	// the cluster does not set them. The vendor's own key is optional for the same reason:
 	// a cluster on another provider need not hold it.
-	const offered = provider.secrets.length ? [envProvider] ~ provider.secrets : null;
+	const offered = (provider.switched ? [envProvider] : null) ~ provider.secrets;
 	foreach (name; offered)
 	{
-		if (name in secretsInjected)
+		if (name in secretsInjected || (declaresEnvName(recipe.resources, name) && !isReservedEnvName(name)))
 			continue;
 		secretVar(name, name, true);
 		secretsInjected[name] = true;
@@ -2266,7 +2270,7 @@ unittest // a gpt-5-codex run with secret OPENAI_API_KEY=openai-key has optional
 	]);
 }
 
-unittest // a gemini-3.1-pro-preview run with secret GEMINI_API_KEY=gemini-key has no optional refs
+unittest // a gemini-3.1-pro-preview run with secret GEMINI_API_KEY=gemini-key gets that ref optional and optional refs for the three Vertex AI entries
 {
 	Agent agent;
 	Station station;
@@ -2275,7 +2279,30 @@ unittest // a gemini-3.1-pro-preview run with secret GEMINI_API_KEY=gemini-key h
 	definition.spec.model = "gemini-3.1-pro-preview";
 	definition.spec.resources.secrets = [SecretRef("GEMINI_API_KEY", "gemini-key")];
 
-	optionalSecretRefs(agentContainer(buildJob(agent, station, definition, "img"))).should.equal([]);
+	optionalSecretRefs(agentContainer(buildJob(agent, station, definition, "img"))).should.equal([
+		"GEMINI_API_KEY=gemini-key",
+		"GOOGLE_CLOUD_LOCATION=GOOGLE_CLOUD_LOCATION",
+		"GOOGLE_CLOUD_PROJECT=GOOGLE_CLOUD_PROJECT",
+		"GOOGLE_GENAI_USE_VERTEXAI=GOOGLE_GENAI_USE_VERTEXAI",
+	]);
+}
+
+unittest // a gemini-3.1-pro-preview run whose definition sets GOOGLE_CLOUD_LOCATION=us-central1 keeps that value and gets no GOOGLE_CLOUD_LOCATION ref
+{
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	definition.spec.model = "gemini-3.1-pro-preview";
+	definition.spec.resources.secrets = null;
+	definition.spec.resources.env = [EnvVar("GOOGLE_CLOUD_LOCATION", "us-central1")];
+	auto container = agentContainer(buildJob(agent, station, definition, "img"));
+
+	optionalSecretRefs(container).should.equal([
+		"GOOGLE_CLOUD_PROJECT=GOOGLE_CLOUD_PROJECT",
+		"GOOGLE_GENAI_USE_VERTEXAI=GOOGLE_GENAI_USE_VERTEXAI",
+	]);
+	envValues(container, "GOOGLE_CLOUD_LOCATION").should.equal(["us-central1"]);
 }
 
 unittest // a claude-sonnet-4-6 run with secrets ANTHROPIC_API_KEY=anthropic-key and GITHUB_TOKEN=github-key keeps GITHUB_TOKEN out of the optional refs

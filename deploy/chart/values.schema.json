@@ -47,6 +47,11 @@
     },
     "batch": { "$ref": "#/definitions/toggle" },
     "modelCatalog": { "$ref": "#/definitions/toggle" },
+    "runPods": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "gkeMetadataServer": { "type": "boolean" } }
+    },
     "realtime": { "$ref": "#/definitions/toggle" },
     "webhooks": { "$ref": "#/definitions/toggle" }
   }

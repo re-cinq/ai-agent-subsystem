@@ -49,3 +49,21 @@ spec:
       ports:
         - protocol: TCP
           port: 443
+    {{- if .Values.runPods.gkeMetadataServer }}
+    # GKE's metadata server, for a run that calls a cloud API as its own Workload
+    # Identity (gemini-cli on Vertex AI). On GKE with Workload Identity it answers with
+    # the pod's own identity only, never the node's; on another cluster this would be
+    # the node's credentials, so it stays off unless the cluster is GKE.
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.254/32
+      ports:
+        - protocol: TCP
+          port: 80
+    - to:
+        - ipBlock:
+            cidr: 169.254.169.252/32
+      ports:
+        - protocol: TCP
+          port: 988
+    {{- end }}

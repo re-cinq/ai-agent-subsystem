@@ -25,6 +25,11 @@ batch:
 # controller's `get` on agent-secrets, which this switch grants.
 modelCatalog:
   enabled: false
+# Run pods may reach GKE's metadata server, to call a cloud API as their own Workload
+# Identity (gemini-cli on Vertex AI, when agent-secrets holds GOOGLE_GENAI_USE_VERTEXAI).
+# Only on GKE with Workload Identity: elsewhere that endpoint hands out the node's credentials.
+runPods:
+  gkeMetadataServer: false
 realtime:
   enabled: false
 webhooks:
