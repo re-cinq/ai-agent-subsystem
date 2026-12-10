@@ -21,6 +21,12 @@ toolchains:
     # dub does not produce lcov natively; results are reported via exit code.
     run: dub test :{selector}
     coverage_format: lcov
+    run_all_when:
+      - dub.json
+      - dub.selections.json
+      - Makefile
+      - packages/*/dub.json
+      - packages/*/dub.selections.json
 
   - id: agent-contracts
     name: "@re-cinq/agent-contracts (vitest + v8 coverage)"
@@ -37,3 +43,8 @@ toolchains:
       "
     run: npx vitest run --coverage --reporter verbose {selector}
     coverage_format: lcov
+    run_all_when:
+      - packages/agent-contracts/package.json
+      - packages/agent-contracts/package-lock.json
+      - packages/agent-contracts/vitest.config.ts
+      - packages/agent-contracts/tsconfig.json
