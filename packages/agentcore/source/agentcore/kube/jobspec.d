@@ -30,7 +30,7 @@ import agentcore.kube.bundle : bundleRoot, initializerPath, supervisorPath;
 import agentcore.crds.delivery_spec : opensPullRequest;
 import agentcore.delivery.plan : outboxRoot, planFor;
 import agentcore.core.env;
-import agentcore.kube.jobs : jobNameFor, safeName;
+import agentcore.kube.jobs : jobNameFor, runJobName, safeName;
 import agentcore.core.prompt : renderPrompt;
 import agentcore.crds.api_group : crApiVersion;
 
@@ -100,6 +100,10 @@ AgentDefinitionSpec runRecipe(const Agent agent, AgentDefinitionSpec recipe) @sa
 	const run = agent.spec;
 	if (run.model.length)
 		recipe.model = run.model;
+	if (run.modelFallback.length)
+		recipe.modelFallback = run.modelFallback;
+	if (agent.status.modelFallback)
+		recipe.model = recipe.modelFallback;
 	if (run.repos.length)
 		recipe.resources.repos = run.repos.dup;
 	recipe.resources.conversation = withRunConversation(recipe.resources.conversation, run.conversation);
@@ -208,7 +212,7 @@ Json buildJob(Agent agent, Station station, AgentDefinition definition, string a
 	Json[string] job;
 	job["apiVersion"] = Json("batch/v1");
 	job["kind"] = Json("Job");
-	job["metadata"] = jobMeta(agent);
+	job["metadata"] = jobMeta(agent, runJobName(agent));
 	job["spec"] = Json(spec);
 	return Json(job);
 }
@@ -396,8 +400,9 @@ private Json withRunMetadata(Json template_, Agent agent, Station station)
  * own, so every run started and drained a node.
  *
  * `minAvailable: 1` and not `maxUnavailable: 0`: a Job has no scale subresource, and
- * Kubernetes accepts only an integer `minAvailable` for such pods. It shares the Job's
- * name and Agent owner, so pruning the Agent removes it.
+ * Kubernetes accepts only an integer `minAvailable` for such pods. It is named for the
+ * Agent's first Job, and selects by Agent so a model fallback's Job is covered too; its
+ * Agent owner means pruning the Agent removes it.
  */
 Json buildRunDisruptionBudget(Agent agent)
 {
@@ -415,12 +420,12 @@ Json buildRunDisruptionBudget(Agent agent)
 	Json[string] budget;
 	budget["apiVersion"] = Json("policy/v1");
 	budget["kind"] = Json("PodDisruptionBudget");
-	budget["metadata"] = jobMeta(agent);
+	budget["metadata"] = jobMeta(agent, jobNameFor(agent.metadata.name));
 	budget["spec"] = Json(spec);
 	return Json(budget);
 }
 
-private Json jobMeta(Agent agent)
+private Json jobMeta(Agent agent, string name)
 {
 	Json[string] owner;
 	owner["apiVersion"] = Json(crApiVersion);
@@ -431,7 +436,7 @@ private Json jobMeta(Agent agent)
 	owner["blockOwnerDeletion"] = Json(true);
 
 	Json[string] meta;
-	meta["name"] = Json(jobNameFor(agent.metadata.name));
+	meta["name"] = Json(name);
 	meta["namespace"] = Json(agent.metadata.namespace);
 	meta["ownerReferences"] = Json([Json(owner)]);
 	return Json(meta);
@@ -2051,6 +2056,53 @@ unittest
 	argv[2].should.equal("claude");
 	argv.canFind("claude-sonnet-4-6").should.equal(true);
 	envValue(container, envModel).should.equal("claude-sonnet-4-6");
+}
+
+unittest
+{
+	// An Agent's modelFallback gemini-3-pro replaces the recipe's claude-haiku-4-5; an Agent without one keeps the recipe's.
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	definition.spec.modelFallback = "claude-haiku-4-5";
+	const Agent agentWithoutFallback = agent;
+	agent.spec.modelFallback = "gemini-3-pro";
+
+	[
+		runRecipe(agent, definition.spec).modelFallback,
+		runRecipe(agentWithoutFallback, definition.spec).modelFallback,
+	].should.equal(["gemini-3-pro", "claude-haiku-4-5"]);
+}
+
+unittest
+{
+	// An Agent whose status.modelFallback is true runs on claude-haiku-4-5 in argv and AGENT_MODEL, in a Job named apart from the first.
+	import std.algorithm : map;
+	import std.array : array;
+
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	definition.spec.model = "claude-sonnet-4-6";
+	definition.spec.modelFallback = "claude-haiku-4-5";
+	agent.status.modelFallback = true;
+
+	auto job = buildJob(agent, station, definition, "img");
+	auto container = agentContainer(job);
+	auto argv = container["command"].get!(Json[]).map!(arg => arg.get!string).array;
+	const modelIndex = argv.countUntil("--model");
+
+	[
+		argv[modelIndex + 1],
+		envValue(container, envModel),
+		job["metadata"]["name"].get!string,
+	].should.equal([
+		"claude-haiku-4-5",
+		"claude-haiku-4-5",
+		jobNameFor(agent.metadata.name ~ "-fallback"),
+	]);
 }
 
 unittest

@@ -1,5 +1,7 @@
 module agentcore.kube.jobs;
 
+import agentcore.crds.agent : Agent;
+
 /// The longest a Kubernetes name may be to stay valid as a label value and a pod
 /// hostname (DNS-1123 label). The Job name and the run labels are held to it.
 enum maxNameLength = 63;
@@ -9,6 +11,12 @@ enum maxNameLength = 63;
 string jobNameFor(string agentName) @safe pure nothrow
 {
 	return safeName("agent-job-" ~ agentName);
+}
+
+/// The Job an Agent's current run uses: its fallback run gets a name of its own, as the first Job still exists.
+string runJobName(const Agent agent) @safe pure nothrow
+{
+	return jobNameFor(agent.status.modelFallback ? agent.metadata.name ~ "-fallback" : agent.metadata.name);
 }
 
 /// A name no longer than `maxLen`. A short name passes through; a longer one is

@@ -16,6 +16,7 @@ One run. It has a `spec` (your desired run) and a `status` (owned by the control
 | `parameters` | map[string]string | Per-run values; fill the prompt `{placeholder}` tokens and pass to the agent. |
 | `taskId` | string | Optional external id for correlation. |
 | `model` | string | Optional model id for this run; overrides the AgentDefinition's `model`, including which agent CLI runs (e.g. a `gemini-*` model runs gemini-cli). Omitted, the definition's model applies. |
+| `modelFallback` | string | Optional fallback model id for this run; overrides the AgentDefinition's `modelFallback`. See [Fallback model](../concepts/agent-runtime.md#fallback-model). |
 | `targetRepo` | string | Optional repo in `owner/name` form. With [`delivery.pullRequest`](../tasks/open-pull-requests.md), the repo the pull request opens on. |
 | `branch` | string | Optional git branch. With `delivery.pullRequest`, the branch the work is pushed to; default `agent/<Agent name>`. |
 | `files` | [] object | `{path, url, headers_secret?}` — files the init downloads into the workspace before the agent starts. Only the references travel; see [below](#specfiles). |
@@ -85,6 +86,7 @@ spec:
 | `batchProvider` | string | Batch runs only. The batch API the run was submitted to: `anthropic`, `gemini` or `openai`, from the vendor the model routes to. |
 | `batchFallback` | bool | Batch runs only. `true` once the batch timed out with `onTimeout: fallback` and the run switched to a CLI Job. |
 | `batchCleanupAttempts` | int | Batch runs only. Failed attempts to delete the batch's provider-side objects. |
+| `modelFallback` | bool | `true` once the agent CLI failed and the run restarted on its [fallback model](../concepts/agent-runtime.md#fallback-model). From then on `jobName`, `exitCode`, `output`, `failureReason` and `sessionId` describe the second Job; `startedAt` stays the first Job's. |
 
 For a [batch run](../tasks/batch-runs.md), `output` holds the event lines the CLI of the vendor the
 model routes to prints for a single-turn run (Claude `stream-json`, Codex `exec --json`, Gemini

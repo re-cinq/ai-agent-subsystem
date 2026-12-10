@@ -25,6 +25,7 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 	case ActionKind.pollBatch:
 	case ActionKind.batchFallbackStart:
 	case ActionKind.batchFallbackWait:
+	case ActionKind.modelFallbackStart:
 		break;
 	case ActionKind.startRun:
 	case ActionKind.submitBatch:
@@ -128,4 +129,17 @@ unittest // effect with a failed batch cleanup counts controller_batch_cleanup_f
 	recordRunEffect(Agent.init, effect, "2026-10-09T10:00:00Z");
 
 	renderMetrics().should.contain("controller_batch_cleanup_failures_total 1");
+}
+
+unittest // a model fallback start leaves the queue wait metric unchanged, since it is not a run leaving the queue
+{
+	resetMetrics();
+	Agent agent;
+	agent.metadata.creationTimestamp = "2026-10-09T10:00:00Z";
+	const before = renderMetrics();
+
+	recordRunEffect(agent, ReconcileEffect(true, "", Decision(ActionKind.modelFallbackStart, Phase.running)),
+		"2026-10-09T10:05:00Z");
+
+	renderMetrics().should.equal(before);
 }

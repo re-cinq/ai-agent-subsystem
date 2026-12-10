@@ -380,6 +380,10 @@ The fallback Job counts toward the Station's `maxConcurrentRuns`. If the Station
 stays `Running` with `batchFallback: true` until a slot frees. If the batch result arrives in the same
 reconcile as the timeout, the result wins and no fallback starts.
 
+A definition's [`modelFallback`](../concepts/agent-runtime.md#fallback-model) is not used for the
+batch request. It applies to the fallback Job: if the agent CLI fails there, the run restarts once
+on that model.
+
 ## Concurrency and polling
 
 An in-flight batch is a `Running` run, so `maxConcurrentRuns` and `concurrencyPolicy` limit batch

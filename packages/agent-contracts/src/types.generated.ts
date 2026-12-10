@@ -177,6 +177,8 @@ export interface AgentDefinitionSpec {
   description?: string;
   /** Model id (e.g. claude-sonnet-4-6). If omitted, the runtime default is used. */
   model?: string;
+  /** Model id the run restarts on, once, when the agent CLI fails on model. */
+  modelFallback?: string;
   /** Task template; {placeholder} tokens are filled from an Agent's parameters. */
   prompt: string;
   allowed_tools?: string[];
@@ -240,6 +242,8 @@ export interface AgentSpec {
   taskId?: string;
   /** Model id for this run; overrides the AgentDefinition's model. */
   model?: string;
+  /** Fallback model id for this run; overrides the AgentDefinition's modelFallback. */
+  modelFallback?: string;
   /** GitHub repo in owner/name form. */
   targetRepo?: string;
   branch?: string;
@@ -281,6 +285,8 @@ export interface AgentStatus {
   batchProvider?: string;
   /** True once the batch timed out and the fallback Job started. */
   batchFallback?: boolean;
+  /** True once the agent CLI failed and the run restarted on the fallback model. */
+  modelFallback?: boolean;
   /** Failed attempts to delete the batch's provider-side objects. */
   batchCleanupAttempts?: number;
 }

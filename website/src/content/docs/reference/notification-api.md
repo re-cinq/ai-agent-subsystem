@@ -88,6 +88,10 @@ Empty optional fields are omitted. Examples:
 
 A run that reaches the agent phase emits, at minimum, an `agent`/`started` at launch and an `agent`/`succeeded` or `agent`/`failed` (carrying `exitCode`) when it ends — so a hook can branch on the outcome without parsing logs.
 
+An Agent whose run restarts on its [fallback model](../concepts/agent-runtime.md#fallback-model)
+sends the events of two runs: the first run's, ending in `agent`/`failed`, and then the second
+run's from its own `init` onwards. The last `agent` event is the run's result.
+
 ## Session events
 
 The supervisor raises a session event when the agent's stream announces its session id, and repeats

@@ -653,6 +653,9 @@ pub struct AgentDefinitionSpec {
     /// Model id (e.g. claude-sonnet-4-6). If omitted, the runtime default is used.
     #[serde(rename = "model", default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Model id the run restarts on, once, when the agent CLI fails on model.
+    #[serde(rename = "modelFallback", default, skip_serializing_if = "Option::is_none")]
+    pub model_fallback: Option<String>,
     /// Task template; {placeholder} tokens are filled from an Agent's parameters.
     #[serde(rename = "prompt")]
     pub prompt: String,
@@ -866,6 +869,9 @@ pub struct AgentSpec {
     /// Model id for this run; overrides the AgentDefinition's model.
     #[serde(rename = "model", default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Fallback model id for this run; overrides the AgentDefinition's modelFallback.
+    #[serde(rename = "modelFallback", default, skip_serializing_if = "Option::is_none")]
+    pub model_fallback: Option<String>,
     /// GitHub repo in owner/name form.
     #[serde(rename = "targetRepo", default, skip_serializing_if = "Option::is_none")]
     pub target_repo: Option<String>,
@@ -930,6 +936,9 @@ pub struct AgentStatus {
     /// True once the batch timed out and the fallback Job started.
     #[serde(rename = "batchFallback", default, skip_serializing_if = "Option::is_none")]
     pub batch_fallback: Option<bool>,
+    /// True once the agent CLI failed and the run restarted on the fallback model.
+    #[serde(rename = "modelFallback", default, skip_serializing_if = "Option::is_none")]
+    pub model_fallback: Option<bool>,
     /// Failed attempts to delete the batch's provider-side objects.
     #[serde(rename = "batchCleanupAttempts", default, skip_serializing_if = "Option::is_none")]
     pub batch_cleanup_attempts: Option<i32>,

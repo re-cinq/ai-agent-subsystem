@@ -1,6 +1,7 @@
 module agentcore.reconcile.reconcile;
 
 import agentcore.batch.provider : BatchPoll, BatchState;
+import agentcore.core.env : deadlineExitCode;
 import agentcore.core.types : Phase;
 import agentcore.crds.enums : BatchTimeoutAction, ConcurrencyPolicy;
 
@@ -20,6 +21,7 @@ struct JobOutcome
 	string output;
 	string sessionId;
 	string prUrl;
+	bool agentFailed; /// the agent CLI itself failed, see agentCliFailed
 }
 
 /// Reconcile the Job-level state with a pod-reported exit code so `status` never
@@ -39,6 +41,23 @@ int coherentExitCode(JobState state, int podExitCode) @safe pure nothrow
 	}
 }
 
+/// An exit code from here up is the agent dying from a signal: 128+n by shell convention,
+/// or 256-n when the supervisor exits with the negative wait status.
+private enum signalExitFloor = 128;
+private enum jobDeadlineReason = "DeadlineExceeded";
+
+/// Whether a failed run's agent CLI itself failed, so a fallback model may rerun it:
+/// `podExitCode` is the agent container's own exit code, 0 when it never terminated (an
+/// init failure, a pod already gone). A deadline, from the supervisor or the Job, and a
+/// pod killed by a signal are not the CLI failing.
+bool agentCliFailed(int podExitCode, string jobReason) @safe pure nothrow
+{
+	import std.algorithm.searching : startsWith;
+
+	return podExitCode > 0 && podExitCode < signalExitFloor && podExitCode != deadlineExitCode
+		&& !jobReason.startsWith(jobDeadlineReason);
+}
+
 /// What the controller should do for an Agent, decided purely from inputs.
 enum ActionKind
 {
@@ -53,6 +72,7 @@ enum ActionKind
 	batchTimeoutFail, /// cancel the timed-out batch and move to Failed
 	batchFallbackStart, /// cancel the timed-out batch and run the definition as a Job instead
 	batchFallbackWait, /// cancel the timed-out batch and wait for a Station slot for its Job
+	modelFallbackStart, /// the agent CLI failed: run the recipe once more on its fallback model
 }
 
 /// Whether `kind` follows a batch timeout, so the in-flight batch must be cancelled first.
@@ -92,11 +112,13 @@ struct Decision
  * Station's oldest run and starts (`ActionKind.replaceRun`). A non-empty
  * `specViolation` (the resolved definition cannot run as configured) fails it.
  * `batchRun` routes a batch-executed Agent: Pending submits its batch, Running polls it
- * until it falls back to a Job, after which the Job branches apply.
+ * until it falls back to a Job, after which the Job branches apply. A failed run whose
+ * agent CLI failed restarts on its fallback model when `modelFallbackAvailable`.
  */
 Decision decide(Phase current, bool refsResolved, bool hasOutcome, JobOutcome outcome,
 	bool atCapacity = false, ConcurrencyPolicy policy = ConcurrencyPolicy.allow,
-	string specViolation = "", BatchRun batchRun = BatchRun.init) @safe pure
+	string specViolation = "", BatchRun batchRun = BatchRun.init,
+	bool modelFallbackAvailable = false) @safe pure
 {
 	final switch (current)
 	{
@@ -124,6 +146,8 @@ Decision decide(Phase current, bool refsResolved, bool hasOutcome, JobOutcome ou
 		if (outcome.state == JobState.succeeded)
 			return Decision(ActionKind.complete, Phase.succeeded, outcome.exitCode, outcome.reason,
 					outcome.output, outcome.sessionId, outcome.prUrl);
+		if (outcome.agentFailed && modelFallbackAvailable)
+			return Decision(ActionKind.modelFallbackStart, Phase.running);
 		return Decision(ActionKind.complete, Phase.failed, outcome.exitCode, outcome.reason,
 				outcome.output, outcome.sessionId, outcome.prUrl);
 	case Phase.succeeded:
@@ -180,6 +204,34 @@ version (unittest) import fluent.asserts;
 	coherentExitCode(JobState.failed, 42).should.equal(42);
 	coherentExitCode(JobState.succeeded, 0).should.equal(0);
 	coherentExitCode(JobState.succeeded, 9).should.equal(0);
+}
+
+@safe unittest
+{
+	// Exits 1 and 42 under a backoff failure are the agent CLI failing; 0, 124, 137, 143 and a Job deadline are not.
+	enum backoff = "BackoffLimitExceeded";
+	enum deadline = "DeadlineExceeded: Job was active longer than specified deadline";
+	[
+		agentCliFailed(1, backoff),
+		agentCliFailed(42, backoff),
+		agentCliFailed(0, backoff),
+		agentCliFailed(124, backoff),
+		agentCliFailed(137, backoff),
+		agentCliFailed(143, backoff),
+		agentCliFailed(1, deadline),
+	].should.equal([true, true, false, false, false, false, false]);
+}
+
+@safe unittest
+{
+	// Exit codes 241, 247 and 130 are the agent dying from a signal, not the CLI failing; 127 is still the CLI's own.
+	enum backoff = "BackoffLimitExceeded";
+	[
+		agentCliFailed(241, backoff),
+		agentCliFailed(247, backoff),
+		agentCliFailed(130, backoff),
+		agentCliFailed(127, backoff),
+	].should.equal([false, false, false, true]);
 }
 
 @safe unittest
@@ -291,6 +343,33 @@ version (unittest) import fluent.asserts;
 	decide(Phase.running, true, true, JobOutcome(JobState.succeeded, 0, "", "out"), false,
 		ConcurrencyPolicy.allow, "", BatchRun(true, "msgbatch_1", true))
 		.should.equal(Decision(ActionKind.complete, Phase.succeeded, 0, "", "out"));
+}
+
+@safe unittest // a running agent whose CLI failed starts the fallback model only when one is available
+{
+	static JobOutcome outcomeOf(JobState state, bool agentFailed)
+	{
+		JobOutcome outcome;
+		outcome.state = state;
+		outcome.agentFailed = agentFailed;
+		return outcome;
+	}
+
+	static Decision decideRunning(JobOutcome outcome, bool modelFallbackAvailable)
+		=> decide(Phase.running, true, true, outcome, false, ConcurrencyPolicy.allow, "",
+			BatchRun.init, modelFallbackAvailable);
+
+	[
+		decideRunning(outcomeOf(JobState.failed, true), true),
+		decideRunning(outcomeOf(JobState.failed, true), false),
+		decideRunning(outcomeOf(JobState.failed, false), true),
+		decideRunning(outcomeOf(JobState.succeeded, false), true),
+	].should.equal([
+		Decision(ActionKind.modelFallbackStart, Phase.running),
+		Decision(ActionKind.complete, Phase.failed),
+		Decision(ActionKind.complete, Phase.failed),
+		Decision(ActionKind.complete, Phase.succeeded),
+	]);
 }
 
 @safe unittest // pending batch agent at Station capacity waits Pending

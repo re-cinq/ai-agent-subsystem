@@ -41,6 +41,9 @@ spec:
                 model:
                   type: string
                   description: "Model id (e.g. claude-sonnet-4-6). If omitted, the runtime default is used."
+                modelFallback:
+                  type: string
+                  description: "Model id the run restarts on, once, when the agent CLI fails on model."
                 prompt:
                   type: string
                   description: "Task template; {placeholder} tokens are filled from an Agent's parameters."
@@ -355,6 +358,9 @@ spec:
                 model:
                   type: string
                   description: "Model id (e.g. claude-sonnet-4-6). If omitted, the runtime default is used."
+                modelFallback:
+                  type: string
+                  description: "Model id the run restarts on, once, when the agent CLI fails on model."
                 prompt:
                   type: string
                   description: "Task template; {placeholder} tokens are filled from an Agent's parameters."
