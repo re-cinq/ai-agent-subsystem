@@ -23,6 +23,7 @@ The red bar is CI's to show because this pod has no D toolchain (`dub`/`dmd` are
 - [x] Read the agent container's requests from the Station template, falling back to the `agentResources()` defaults, using `agentcore.kube.quantity` (parsers done).
 - [x] Resolve the effective `model` (via `runRecipe`) and pod resource requests in `reconcileAgent` (`packages/agentcore/source/agentcore/reconcile/reconcile_driver.d`) when a run's pod ends, carrying them on `ReconcileEffect`.
 - [x] Record `agent_pod_cpu_seconds_total` and `agent_pod_memory_byte_seconds_total` in `packages/controller/source/runmetrics.d` (`recordRunEffect`) using `secondsBetween(agent.status.startedAt, now)` only for runs that actually ran a pod.
+- [x] Escape the `model` label value (backslash, quote, newline) in `recordPodCompute` (test-gaps item 1; unittest in `metrics.d`).
 
 ## Out of scope
 

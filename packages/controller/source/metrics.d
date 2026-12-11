@@ -132,11 +132,35 @@ void recordBatchCleanupFailure() nothrow
 /// multiplies these by a cluster rate to price a run.
 void recordPodCompute(string model, double cpuSeconds, double memoryByteSeconds) nothrow
 {
-	const labels = `model="` ~ model ~ `"`;
+	const labels = `model="` ~ escapeLabelValue(model) ~ `"`;
 	addCounterBy("agent_pod_cpu_seconds_total", "CPU requested by run pods times their duration, by model.",
 		labels, cpuSeconds);
 	addCounterBy("agent_pod_memory_byte_seconds_total",
 		"Memory bytes requested by run pods times their duration, by model.", labels, memoryByteSeconds);
+}
+
+/// Escape a label value per the text exposition format: backslash, double quote and newline.
+private string escapeLabelValue(string value) nothrow
+{
+	auto escaped = appender!string;
+	foreach (ch; value)
+	{
+		switch (ch)
+		{
+		case '\\':
+			escaped ~= `\\`;
+			break;
+		case '"':
+			escaped ~= `\"`;
+			break;
+		case '\n':
+			escaped ~= `\n`;
+			break;
+		default:
+			escaped ~= ch;
+		}
+	}
+	return escaped[];
 }
 
 /// Record how long a run waited from its creation to its Job being created.
@@ -418,4 +442,18 @@ unittest // pod compute counters accumulate per model across runs and render as 
 	text.should.contain(`agent_pod_cpu_seconds_total{model="claude-sonnet-4-6"} 60`);
 	text.should.contain(`agent_pod_memory_byte_seconds_total{model="claude-sonnet-4-6"} 1200`);
 	text.should.contain(`agent_pod_cpu_seconds_total{model="gpt-5"} 5`);
+}
+
+unittest // a model label that is not label-safe is escaped, never injecting a series
+{
+	import std.algorithm : startsWith;
+	import std.string : splitLines;
+
+	resetMetrics();
+
+	recordPodCompute("x\"} 1\nfake_metric{a=\"b", 1, 1);
+
+	foreach (line; renderMetrics().splitLines)
+		line.startsWith("fake_metric").should.equal(false);
+	renderMetrics().should.contain(`agent_pod_cpu_seconds_total{model="x\"} 1\nfake_metric{a=\"b"} 1`);
 }
