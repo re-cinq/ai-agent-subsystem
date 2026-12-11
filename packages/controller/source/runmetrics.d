@@ -55,12 +55,15 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 }
 
 /// Record each model's `modelUsage.<model>.costUSD` from the final `result` line of
-/// an agent CLI's output. A model that reported no numeric cost records nothing:
-/// unknown is not zero. Unparseable lines are skipped.
+/// an agent CLI's output; earlier result-shaped lines are ignored. A model that
+/// reported no numeric cost records nothing: unknown is not zero. Unparseable lines
+/// are skipped.
 void recordCostFromOutput(string output) nothrow
 {
 	try
 	{
+		JSONValue finalReport;
+		bool found;
 		foreach (line; output.lineSplitter)
 		{
 			JSONValue json;
@@ -73,21 +76,25 @@ void recordCostFromOutput(string output) nothrow
 			const type = "type" in json.object;
 			if (type is null || type.type != JSONType.string || type.str != "result")
 				continue;
-			const usage = "modelUsage" in json.object;
-			if (usage is null || usage.type != JSONType.object)
+			finalReport = json;
+			found = true;
+		}
+		if (!found)
+			return;
+		const usage = "modelUsage" in finalReport.object;
+		if (usage is null || usage.type != JSONType.object)
+			return;
+		foreach (model, entry; usage.object)
+		{
+			if (entry.type != JSONType.object)
 				continue;
-			foreach (model, entry; usage.object)
-			{
-				if (entry.type != JSONType.object)
-					continue;
-				const cost = "costUSD" in entry.object;
-				if (cost is null)
-					continue;
-				if (cost.type == JSONType.float_)
-					recordAgentCost(model, cost.floating);
-				else if (cost.type == JSONType.integer)
-					recordAgentCost(model, cast(double) cost.integer);
-			}
+			const cost = "costUSD" in entry.object;
+			if (cost is null)
+				continue;
+			if (cost.type == JSONType.float_)
+				recordAgentCost(model, cost.floating);
+			else if (cost.type == JSONType.integer)
+				recordAgentCost(model, cast(double) cost.integer);
 		}
 	}
 	catch (Exception)
