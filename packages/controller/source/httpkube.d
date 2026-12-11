@@ -1031,3 +1031,34 @@ unittest // #70: a preempting delete cascades to the run's Job in the background
 	parseJsonString(bodies[1]).should.equal(parseJsonString(`{"apiVersion":"meta.k8s.io/v1","kind":"DeleteOptions",`
 		~ `"propagationPolicy":"Background"}`));
 }
+
+unittest // podResult takes only a 400 on the agent log as an empty log; a 403 or 500 there still throws
+{
+	import std.exception : collectExceptionMsg;
+	import vibe.http.server : HTTPServerRequest, HTTPServerResponse, HTTPServerSettings, listenHTTP;
+
+	int logStatus = 403;
+	auto settings = new HTTPServerSettings;
+	settings.port = 0;
+	settings.bindAddresses = ["127.0.0.1"];
+	auto listener = listenHTTP(settings, (scope HTTPServerRequest req, scope HTTPServerResponse res) {
+		if (req.requestURI.canFind("/log"))
+		{
+			res.statusCode = logStatus;
+			res.writeBody(`{"kind":"Status"}`, "application/json");
+			return;
+		}
+		res.writeBody(`{"metadata":{"name":"p1"},"status":{"phase":"Failed"}}`, "application/json");
+	});
+	scope (exit)
+		listener.stopListening();
+	const apiBase = "http://127.0.0.1:" ~ listener.bindAddresses[0].port.to!string;
+	auto client = new HttpKubeClient(ClusterConfig(apiBase, "tok", "", "", "ai-agents"));
+
+	const forbidden = collectExceptionMsg(client.podResult("ai-agents", "p1"));
+	logStatus = 500;
+	const serverError = collectExceptionMsg(client.podResult("ai-agents", "p1"));
+
+	forbidden.should.equal("logs for p1: unexpected status 403");
+	serverError.should.equal("logs for p1: unexpected status 500");
+}
