@@ -273,11 +273,13 @@ final class HttpKubeClient : KubeClient, LeaseClient, AgentInformerClient, Model
 	override PodResult podResult(string ns, string podName)
 	{
 		auto pod = getJson(podUrl(ns, podName), "pod " ~ podName);
-		const log = capOutput(getText(podLogUrl(ns, podName, agentContainerName), "logs for " ~ podName),
+		// The agent container never started on a pod that failed before it ran, and the log
+		// endpoint answers 400 for it: that is an empty log, not an unreadable pod.
+		const log = capOutput(getText(podLogUrl(ns, podName, agentContainerName), "logs for " ~ podName, true),
 			config.maxOutputBytes);
 		const courierLog = hasContainer(pod, courierContainerName)
 			? getText(podLogUrl(ns, podName, courierContainerName), "courier logs for " ~ podName) : "";
-		return PodResult(agentExitCode(pod), log, courierLog);
+		return PodResult(agentExitCode(pod), log, courierLog, podInfrastructureFailure(pod));
 	}
 
 	override string secretValue(string ns, string name, string key)
@@ -432,7 +434,7 @@ final class HttpKubeClient : KubeClient, LeaseClient, AgentInformerClient, Model
 		return document;
 	}
 
-	private string getText(string url, string what)
+	private string getText(string url, string what, bool emptyOnBadRequest = false)
 	{
 		string body;
 		int status;
@@ -442,6 +444,8 @@ final class HttpKubeClient : KubeClient, LeaseClient, AgentInformerClient, Model
 				status = res.statusCode;
 				body = res.bodyReader.readAllUTF8(false, maxResponseBytes);
 			});
+		if (emptyOnBadRequest && status == 400)
+			return "";
 		enforce(status == 200, what ~ ": unexpected status " ~ status.to!string);
 		return body;
 	}
@@ -584,6 +588,67 @@ LeaseRecord parseLeaseRecord(Json lease)
 	record.renewTime = leaseField(lease, "spec", "renewTime");
 	record.transitions = cast(int) leaseTransitions(lease);
 	return record;
+}
+
+/// The waiting reasons of a container that cannot start for lack of a precondition.
+private immutable infrastructureWaitingReasons = ["ImagePullBackOff", "ErrImagePull", "InvalidImageName",
+	"CreateContainerConfigError", "CreateContainerError"];
+
+/// `object[key]` when `object` is a JSON object holding `key`, else `Json.undefined`.
+private Json member(Json object, string key)
+{
+	if (object.type != Json.Type.object)
+		return Json.undefined;
+	auto found = key in object;
+	return found is null ? Json.undefined : *found;
+}
+
+private Json[] listAt(Json object, string key)
+{
+	auto list = member(object, key);
+	return list.type == Json.Type.array ? list.get!(Json[]) : null;
+}
+
+/// Whether the pod object `pod` failed for lack of a precondition rather than because the
+/// agent ran and failed: evicted, a container OOM-killed, one waiting on an image or a
+/// missing Secret, or an init container that failed before the agent started.
+private bool podInfrastructureFailure(Json pod)
+{
+	auto status = "status" in pod;
+	if (status is null || status.type != Json.Type.object)
+		return false;
+	if (member(*status, "reason").opt!string("") == "Evicted")
+		return true;
+	foreach (container; listAt(*status, "containerStatuses") ~ listAt(*status, "initContainerStatuses"))
+	{
+		auto state = member(container, "state");
+		if (infrastructureWaitingReasons.canFind(member(member(state, "waiting"), "reason").opt!string("")))
+			return true;
+		if (member(member(state, "terminated"), "reason").opt!string("") == "OOMKilled")
+			return true;
+	}
+	foreach (container; listAt(*status, "initContainerStatuses"))
+	{
+		auto terminated = member(member(container, "state"), "terminated");
+		if (terminated.type == Json.Type.object && member(terminated, "exitCode").opt!long(0) != 0)
+			return true;
+	}
+	return false;
+}
+
+unittest // an evicted, OOM-killed, unpullable or init-failed pod is infrastructure; an agent exit is not
+{
+	static bool infra(string json) => podInfrastructureFailure(parseJsonString(json));
+
+	[
+		infra(`{"status":{"reason":"Evicted"}}`),
+		infra(`{"status":{"containerStatuses":[{"state":{"terminated":{"exitCode":137,"reason":"OOMKilled"}}}]}}`),
+		infra(`{"status":{"containerStatuses":[{"state":{"waiting":{"reason":"ImagePullBackOff"}}}]}}`),
+		infra(`{"status":{"initContainerStatuses":[{"state":{"terminated":{"exitCode":28,"reason":"Error"}}}]}}`),
+		infra(`{"status":{"containerStatuses":[{"state":{"terminated":{"exitCode":42,"reason":"Error"}}}]}}`),
+		infra(`{"status":{"containerStatuses":[{"state":{"running":{}}}],"initContainerStatuses":[{"state":{"terminated":{"exitCode":0}}}]}}`),
+		infra(`{}`),
+	].should.equal([true, true, true, true, false, false, false]);
 }
 
 /// Whether the pod object `pod` declares a container named `name`.
@@ -965,4 +1030,35 @@ unittest // #70: a preempting delete cascades to the run's Job in the background
 		~ `"propagationPolicy":"Background","preconditions":{"resourceVersion":"rv-1"}}`));
 	parseJsonString(bodies[1]).should.equal(parseJsonString(`{"apiVersion":"meta.k8s.io/v1","kind":"DeleteOptions",`
 		~ `"propagationPolicy":"Background"}`));
+}
+
+unittest // podResult takes only a 400 on the agent log as an empty log; a 403 or 500 there still throws
+{
+	import std.exception : collectExceptionMsg;
+	import vibe.http.server : HTTPServerRequest, HTTPServerResponse, HTTPServerSettings, listenHTTP;
+
+	int logStatus = 403;
+	auto settings = new HTTPServerSettings;
+	settings.port = 0;
+	settings.bindAddresses = ["127.0.0.1"];
+	auto listener = listenHTTP(settings, (scope HTTPServerRequest req, scope HTTPServerResponse res) {
+		if (req.requestURI.canFind("/log"))
+		{
+			res.statusCode = logStatus;
+			res.writeBody(`{"kind":"Status"}`, "application/json");
+			return;
+		}
+		res.writeBody(`{"metadata":{"name":"p1"},"status":{"phase":"Failed"}}`, "application/json");
+	});
+	scope (exit)
+		listener.stopListening();
+	const apiBase = "http://127.0.0.1:" ~ listener.bindAddresses[0].port.to!string;
+	auto client = new HttpKubeClient(ClusterConfig(apiBase, "tok", "", "", "ai-agents"));
+
+	const forbidden = collectExceptionMsg(client.podResult("ai-agents", "p1"));
+	logStatus = 500;
+	const serverError = collectExceptionMsg(client.podResult("ai-agents", "p1"));
+
+	forbidden.should.equal("logs for p1: unexpected status 403");
+	serverError.should.equal("logs for p1: unexpected status 500");
 }

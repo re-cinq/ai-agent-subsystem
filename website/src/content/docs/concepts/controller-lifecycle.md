@@ -190,7 +190,7 @@ phase at the last poll; `controller_runs_completed_total{phase,exit_code}` count
 transition; `controller_run_duration_seconds{phase}` is a histogram from `status.startedAt` to the
 terminal patch; `controller_run_queue_seconds` is a histogram of the wait from an Agent's
 `creationTimestamp` to its Job, which is how long it sat behind a Station's concurrency limit; and
-`controller_run_failures_total{kind}` counts the runs that ended with a reason, by kind
+`controller_run_failures_total{reason}` counts the runs that ended with a reason, by kind
 (`missing_ref`, `job_failed`, `output_unavailable`, `preempted`) rather than by message, so the series stay few. A run failed for a missing reference is counted and not timed, since it never ran; a run preempted under the Replace policy has no terminal status and appears only under `preempted`.
 `controller_batch_cleanup_failures_total` counts failed attempts to delete a batch run's provider-side
 objects (see [batch runs](#batch-runs)); a steady rise means batches are being left at the provider.
