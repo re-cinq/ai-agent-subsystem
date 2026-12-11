@@ -56,3 +56,17 @@ unittest // memory quantities read as bytes in binary and decimal units
 	parseMemoryBytes("1000").should.equal(1000.0);
 	parseMemoryBytes("").should.equal(0);
 }
+
+unittest // a negative, NaN or infinite quantity is not a request and reads as 0, never as a negative or poisoned counter
+{
+	import std.math : isFinite;
+
+	parseCpuCores("-500m").should.equal(0);
+	parseCpuCores("-2").should.equal(0);
+	parseCpuCores("nan").isFinite.should.equal(true);
+	parseCpuCores("inf").should.equal(0);
+	parseMemoryBytes("-1Gi").should.equal(0);
+	parseMemoryBytes("-512").should.equal(0);
+	parseMemoryBytes("nan").isFinite.should.equal(true);
+	parseMemoryBytes("infGi").should.equal(0);
+}

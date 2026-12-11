@@ -242,3 +242,25 @@ unittest // failed run pods still record compute, while runs that never ran a po
 	text.should.not.contain(`agent_pod_cpu_seconds_total{model="claude-haiku-4-5"}`);
 	text.should.not.contain(`agent_pod_memory_byte_seconds_total{model="claude-haiku-4-5"}`);
 }
+
+unittest // a run whose Station is gone when its pod ends records no pod compute series
+{
+	import agentcore.reconcile.reconcile : ActionKind;
+
+	resetMetrics();
+
+	auto client = new AcceptanceKubeClient;
+	client.stationMissing = true;
+	client.outcome = JobOutcome(JobState.succeeded, 0, "", "done");
+	client.podResultValue = PodResult(0, "done");
+
+	const run = runningPodAgent("run-orphan", "gone-stn", "2026-10-09T12:00:00Z");
+	const effect = reconcileAgent(client, "ai-agents", run, "agent-img", "2026-10-09T12:01:00Z", [run]);
+	recordRunEffect(run, effect, "2026-10-09T12:01:00Z");
+
+	effect.decision.kind.should.equal(ActionKind.complete);
+	effect.ranPod.should.equal(false);
+	const text = renderMetrics();
+	text.should.not.contain("agent_pod_cpu_seconds_total{");
+	text.should.not.contain("agent_pod_memory_byte_seconds_total{");
+}
