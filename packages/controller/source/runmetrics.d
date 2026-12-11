@@ -6,7 +6,7 @@ import agentcore.core.types : Phase;
 import agentcore.crds.agent : Agent;
 import agentcore.reconcile.reconcile : ActionKind;
 import agentcore.reconcile.reconcile_driver : ReconcileEffect;
-import metrics : recordBatchCleanupFailure, recordRunCompleted, recordRunDuration, recordRunFailure, recordRunQueued;
+import metrics : recordBatchCleanupFailure, recordRunCompleted, recordRunDuration, recordPodCompute, recordRunFailure, recordRunQueued;
 
 /// Turn what one reconcile decided into the run metrics: a start records how long
 /// the Agent waited since its creation; a terminal transition records the run's
@@ -43,7 +43,10 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 	case ActionKind.complete:
 	case ActionKind.batchTimeoutFail:
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
-		recordRunDuration(cast(string) effect.decision.phase, secondsBetween(agent.status.startedAt, now));
+		const duration = secondsBetween(agent.status.startedAt, now);
+		recordRunDuration(cast(string) effect.decision.phase, duration);
+		if (effect.ranPod && duration > 0 && duration < double.infinity)
+			recordPodCompute(effect.podModel, effect.podCpuCores * duration, effect.podMemoryBytes * duration);
 		if (effect.decision.failureReason.length)
 			recordRunFailure(effect.decision.phase == Phase.failed ? "job_failed" : "output_unavailable");
 		break;
@@ -74,6 +77,45 @@ unittest
 	secondsBetween("2026-10-09T10:00:00Z", "2026-10-09T10:02:30Z").should.equal(150);
 	secondsBetween("", "2026-10-09T10:02:30Z").should.equal(0);
 	secondsBetween("not a time", "2026-10-09T10:02:30Z").should.equal(0);
+}
+
+unittest
+{
+	// A run whose startedAt is after the terminal timestamp (clock skew across a leader
+	// change) adds no negative compute: Prometheus counters must never decrease.
+	resetMetrics();
+	Agent agent;
+	agent.status.startedAt = "2026-10-09T10:01:00Z";
+	auto effect = ReconcileEffect(false, "", Decision(ActionKind.complete, Phase.succeeded));
+	effect.ranPod = true;
+	effect.podModel = "skewed";
+	effect.podCpuCores = 0.5;
+	effect.podMemoryBytes = 1000;
+
+	recordRunEffect(agent, effect, "2026-10-09T10:00:00Z");
+
+	const text = renderMetrics();
+	text.should.not.contain(`agent_pod_cpu_seconds_total{model="skewed"} -`);
+	text.should.not.contain(`agent_pod_memory_byte_seconds_total{model="skewed"} -`);
+}
+
+unittest
+{
+	// A pod run's requests times its duration land on the model's compute counters.
+	resetMetrics();
+	Agent agent;
+	agent.status.startedAt = "2026-10-09T10:00:00Z";
+	auto effect = ReconcileEffect(false, "", Decision(ActionKind.complete, Phase.succeeded));
+	effect.ranPod = true;
+	effect.podModel = "claude-sonnet-4-6";
+	effect.podCpuCores = 0.5;
+	effect.podMemoryBytes = 1000;
+
+	recordRunEffect(agent, effect, "2026-10-09T10:01:00Z");
+
+	const text = renderMetrics();
+	text.should.contain(`agent_pod_cpu_seconds_total{model="claude-sonnet-4-6"} 30`);
+	text.should.contain(`agent_pod_memory_byte_seconds_total{model="claude-sonnet-4-6"} 60000`);
 }
 
 unittest

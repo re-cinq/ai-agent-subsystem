@@ -127,6 +127,42 @@ void recordBatchCleanupFailure() nothrow
 		"Failed attempts to delete a batch run's provider-side objects.", "");
 }
 
+/// Add the compute a run's pod requested over its lifetime to the per-model cost counters:
+/// CPU requests times duration, and memory requests times duration. A recording rule
+/// multiplies these by a cluster rate to price a run.
+void recordPodCompute(string model, double cpuSeconds, double memoryByteSeconds) nothrow
+{
+	const labels = `model="` ~ escapeLabelValue(model) ~ `"`;
+	addCounterBy("agent_pod_cpu_seconds_total", "CPU requested by run pods times their duration, by model.",
+		labels, cpuSeconds);
+	addCounterBy("agent_pod_memory_byte_seconds_total",
+		"Memory bytes requested by run pods times their duration, by model.", labels, memoryByteSeconds);
+}
+
+/// Escape a label value per the text exposition format: backslash, double quote and newline.
+private string escapeLabelValue(string value) nothrow
+{
+	auto escaped = appender!string;
+	foreach (ch; value)
+	{
+		switch (ch)
+		{
+		case '\\':
+			escaped ~= `\\`;
+			break;
+		case '"':
+			escaped ~= `\"`;
+			break;
+		case '\n':
+			escaped ~= `\n`;
+			break;
+		default:
+			escaped ~= ch;
+		}
+	}
+	return escaped[];
+}
+
 /// Record how long a run waited from its creation to its Job being created.
 void recordRunQueued(double waitSeconds) nothrow
 {
@@ -163,10 +199,15 @@ void recordLeadership(bool isLeader) nothrow
 
 private void addCounter(string name, string help, string labels) nothrow
 {
+	addCounterBy(name, help, labels, 1);
+}
+
+private void addCounterBy(string name, string help, string labels, double amount) nothrow
+{
 	try
 	{
 		declared[name] = Declared(Kind.counter, help);
-		counterValues[seriesKey(name, labels)] += 1;
+		counterValues[seriesKey(name, labels)] += amount;
 	}
 	catch (Exception)
 	{
@@ -384,4 +425,35 @@ unittest
 	text.should.contain(`controller_run_failures_total{kind="job_failed"} 1`);
 	text.should.contain(`controller_run_queue_seconds_bucket{le="4"} 1`);
 	text.should.contain("controller_run_queue_seconds_count 1");
+}
+
+unittest // pod compute counters accumulate per model across runs and render as counters
+{
+	resetMetrics();
+
+	recordPodCompute("claude-sonnet-4-6", 50, 1000);
+	recordPodCompute("claude-sonnet-4-6", 10, 200);
+	recordPodCompute("gpt-5", 5, 100);
+
+	const text = renderMetrics();
+
+	text.should.contain("# TYPE agent_pod_cpu_seconds_total counter");
+	text.should.contain("# TYPE agent_pod_memory_byte_seconds_total counter");
+	text.should.contain(`agent_pod_cpu_seconds_total{model="claude-sonnet-4-6"} 60`);
+	text.should.contain(`agent_pod_memory_byte_seconds_total{model="claude-sonnet-4-6"} 1200`);
+	text.should.contain(`agent_pod_cpu_seconds_total{model="gpt-5"} 5`);
+}
+
+unittest // a model label that is not label-safe is escaped, never injecting a series
+{
+	import std.algorithm : startsWith;
+	import std.string : splitLines;
+
+	resetMetrics();
+
+	recordPodCompute("x\"} 1\nfake_metric{a=\"b", 1, 1);
+
+	foreach (line; renderMetrics().splitLines)
+		line.startsWith("fake_metric").should.equal(false);
+	renderMetrics().should.contain(`agent_pod_cpu_seconds_total{model="x\"} 1\nfake_metric{a=\"b"} 1`);
 }
