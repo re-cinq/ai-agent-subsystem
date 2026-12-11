@@ -19,7 +19,7 @@ The red bar is CI's to show (`dub`/`dmd` are not installed in this pod): the `bu
 
 ## Facets
 
-- [ ] Detect whether a run's pod log already contains a usage report (Claude `result`/`usage`/`total_cost_usd` or token event, Codex `turn.completed` with `usage`, Gemini `result` with `stats`).
+- [x] Detect whether a run's pod log already contains a usage report (Claude `result`/`usage`/`total_cost_usd` or token event, Codex `turn.completed` with `usage`, Gemini `result` with `stats`).
 - [ ] Capture pod termination reason (`OOMKilled` container status, `Evicted` pod `status.reason`, `DeadlineExceeded` / exit `124` timeout, and pod/run cancellation) across `HttpKubeClient.podResult` / `JobOutcome` / `Decision`.
 - [ ] Handle `cancelled` runs killed without a usage report (preempted via `Replace` or deleted/SIGTERM-cancelled while running) and add unit coverage for the cancellation path.
 - [ ] Register and increment `agent_runs_killed_without_usage_total{reason=...}` in `packages/controller/source/metrics.d` and `packages/controller/source/runmetrics.d` when a run's pod ends killed without usage.
