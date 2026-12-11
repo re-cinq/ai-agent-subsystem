@@ -7,7 +7,7 @@ import agentcore.crds.agent_definition_spec : AgentDefinitionSpec, batchViolatio
 import agentcore.crds.station : Station;
 import agentcore.reconcile.concurrency : effectiveMaxRuns, oldestRunningRun, stationAtCapacity;
 import agentcore.kube.jobs : runJobName, safeName;
-import agentcore.kube.jobspec : buildJob, buildRunDisruptionBudget, labelAgentDefinition, labelStation, runRecipe,
+import agentcore.kube.jobspec : agentPodRequests, buildJob, buildRunDisruptionBudget, labelAgentDefinition, labelStation, runRecipe,
 	templateViolation;
 import agentcore.batch.provider : batchCleanupFinalizer, batchSettleMinutes, maxBatchCleanupAttempts, BatchNotSettled,
 	BatchPoll, BatchProvider, BatchProviderFor, BatchRequest, BatchState, batchModel, batchVendor;
@@ -67,6 +67,12 @@ struct ReconcileEffect
 	Decision decision;
 	/// Whether deleting the batch's provider-side objects failed in this reconcile.
 	bool batchCleanupFailed;
+	/// Whether the run that just ended had a pod, with the model it ran and the CPU
+	/// (cores) and memory (bytes) that pod requested, for the compute cost counters.
+	bool ranPod;
+	string podModel;
+	double podCpuCores = 0;
+	double podMemoryBytes = 0;
 }
 
 /// Reconcile a read-only view of an Agent (e.g. an informer-cached one): works on a shallow copy
@@ -237,8 +243,23 @@ private struct AgentReconcile
 		case ActionKind.batchTimeoutFail:
 			patch(statusPatch(decision, jobName, now, agent.metadata.resourceVersion));
 			pruneHistory(client, ns, agent.spec.stationRef, cached);
-			return ReconcileEffect(false, "", decision);
+			return withPodCompute(ReconcileEffect(false, "", decision));
 		}
+	}
+
+	/// Stamp the effect of a run that ended with the model and pod requests it ran on. A
+	/// run that went through a batch provider, or whose refs are gone, had no pod to cost.
+	private ReconcileEffect withPodCompute(ReconcileEffect effect)
+	{
+		const ranBatch = agent.status.batchId.length > 0 && !agent.status.batchFallback;
+		if (ranBatch || !resolveRefs(client, ns, agent, station, definition))
+			return effect;
+		const requests = agentPodRequests(station.spec.template_);
+		effect.ranPod = true;
+		effect.podModel = definition.spec.model;
+		effect.podCpuCores = requests.cpuCores;
+		effect.podMemoryBytes = requests.memoryBytes;
+		return effect;
 	}
 
 	/// Label the Agent with the Station and AgentDefinition it runs, so the runs still

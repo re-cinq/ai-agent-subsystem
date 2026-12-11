@@ -21,8 +21,8 @@ The red bar is CI's to show because this pod has no D toolchain (`dub`/`dmd` are
 - [x] Add counter recording helpers for `agent_pod_cpu_seconds_total` and `agent_pod_memory_byte_seconds_total` (labelled by sanitized `model`) in `packages/controller/source/metrics.d`.
 - [x] Parse Kubernetes CPU (millicores/cores) and memory (binary Ki/Mi/Gi/Ti and decimal K/M/G/T) request quantities from the run's pod/template resources (including `agentResources()` defaults when omitted).
 - [x] Read the agent container's requests from the Station template, falling back to the `agentResources()` defaults, using `agentcore.kube.quantity` (parsers done).
-- [ ] Resolve the effective `model` (via `runRecipe`) and pod resource requests in `reconcileAgent` (`packages/agentcore/source/agentcore/reconcile/reconcile_driver.d`) when a run's pod ends, carrying them on `ReconcileEffect`.
-- [ ] Record `agent_pod_cpu_seconds_total` and `agent_pod_memory_byte_seconds_total` in `packages/controller/source/runmetrics.d` (`recordRunEffect`) using `secondsBetween(agent.status.startedAt, now)` only for runs that actually ran a pod.
+- [x] Resolve the effective `model` (via `runRecipe`) and pod resource requests in `reconcileAgent` (`packages/agentcore/source/agentcore/reconcile/reconcile_driver.d`) when a run's pod ends, carrying them on `ReconcileEffect`.
+- [x] Record `agent_pod_cpu_seconds_total` and `agent_pod_memory_byte_seconds_total` in `packages/controller/source/runmetrics.d` (`recordRunEffect`) using `secondsBetween(agent.status.startedAt, now)` only for runs that actually ran a pod.
 
 ## Out of scope
 
