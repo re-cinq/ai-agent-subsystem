@@ -1,8 +1,11 @@
 module agentcore.reconcile.reconcile;
 
+import std.algorithm.searching : startsWith;
+
 import agentcore.batch.provider : BatchPoll, BatchState;
 import agentcore.core.env : deadlineExitCode;
 import agentcore.core.types : Phase;
+import agentcore.output.usage : hasUsageReport;
 import agentcore.crds.enums : BatchTimeoutAction, ConcurrencyPolicy;
 
 /// Observed state of the Job backing a running Agent.
@@ -22,7 +25,21 @@ struct JobOutcome
 	string sessionId;
 	string prUrl;
 	bool agentFailed; /// the agent CLI itself failed, see agentCliFailed
+	string killedWithoutUsage; /// see `killedWithoutUsageReason`, set once the pod's log is read
 	string killReason; /// "oom" or "evicted" when the kubelet ended the run's pod, else ""
+}
+
+/// The `reason` label of `agent_runs_killed_without_usage_total` for a failed run
+/// whose pod was killed (OOMKilled, Evicted, or past its deadline) before its log
+/// held a usage report; "" for any other end.
+string killedWithoutUsageReason(const JobOutcome outcome)
+{
+	if (outcome.state != JobState.failed || hasUsageReport(outcome.output))
+		return "";
+	if (outcome.killReason.length)
+		return outcome.killReason;
+	const timedOut = outcome.exitCode == deadlineExitCode || outcome.reason.startsWith("DeadlineExceeded");
+	return timedOut ? "timeout" : "";
 }
 
 /// Reconcile the Job-level state with a pod-reported exit code so `status` never
@@ -102,6 +119,7 @@ struct Decision
 	string output;
 	string sessionId;
 	string prUrl;
+	string killedWithoutUsage; /// why the run's pod was killed before reporting usage (oom, evicted, timeout), else ""
 }
 
 /**
@@ -150,7 +168,7 @@ Decision decide(Phase current, bool refsResolved, bool hasOutcome, JobOutcome ou
 		if (outcome.agentFailed && modelFallbackAvailable)
 			return Decision(ActionKind.modelFallbackStart, Phase.running);
 		return Decision(ActionKind.complete, Phase.failed, outcome.exitCode, outcome.reason,
-				outcome.output, outcome.sessionId, outcome.prUrl);
+				outcome.output, outcome.sessionId, outcome.prUrl, outcome.killedWithoutUsage);
 	case Phase.succeeded:
 	case Phase.failed:
 		return Decision(ActionKind.none, current);
@@ -383,4 +401,25 @@ unittest // pending batch agent at capacity under Replace preempts the oldest ru
 {
 	decide(Phase.pending, true, false, JobOutcome.init, true, ConcurrencyPolicy.replace, "",
 		BatchRun(true)).should.equal(Decision(ActionKind.replaceWithBatch, Phase.running));
+}
+
+unittest // a failed run killed before its usage report gets a kill reason; one that reported usage or ended plainly gets none
+{
+	JobOutcome oom = JobOutcome(JobState.failed, 137);
+	oom.killReason = "oom";
+	const timedOut = JobOutcome(JobState.failed, 1, "DeadlineExceeded: too slow");
+	JobOutcome reported = oom;
+	reported.output = `{"source":{},"event":{"type":"result","total_cost_usd":0.002}}`;
+	const plain = JobOutcome(JobState.failed, 1, "boom");
+
+	[killedWithoutUsageReason(oom), killedWithoutUsageReason(timedOut),
+		killedWithoutUsageReason(reported), killedWithoutUsageReason(plain)].should.equal(["oom", "timeout", "", ""]);
+}
+
+@safe unittest // the decision to complete a failed run carries the outcome's killedWithoutUsage reason
+{
+	JobOutcome outcome = JobOutcome(JobState.failed, 137);
+	outcome.killedWithoutUsage = "oom";
+
+	decide(Phase.running, true, true, outcome).killedWithoutUsage.should.equal("oom");
 }

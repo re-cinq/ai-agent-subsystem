@@ -29,7 +29,7 @@ import agentcore.kube.jsonbody : batchCleanupAttemptsPatch, addFinalizerPatch, b
 	statusPatch;
 import agentcore.kube.kubeclient : KubeClient, NotFound, PodResult;
 import agentcore.reconcile.prune : agentsToPrune;
-import agentcore.reconcile.reconcile : ActionKind, BatchRun, batchPolled, batchTimedOut, cancelsBatch,
+import agentcore.reconcile.reconcile : ActionKind, BatchRun, killedWithoutUsageReason, batchPolled, batchTimedOut, cancelsBatch,
 	agentCliFailed, coherentExitCode, decide, Decision, JobOutcome, JobState;
 import agentcore.core.types : Phase;
 import agentcore.vendors.select : agentForModel;
@@ -633,6 +633,7 @@ private void enrichFromPod(KubeClient client, string ns, string jobName, ref Job
 		outcome.exitCode = coherentExitCode(outcome.state, pod.exitCode);
 		outcome.output = pod.log;
 		outcome.killReason = pod.killReason;
+		outcome.killedWithoutUsage = killedWithoutUsageReason(outcome);
 		outcome.sessionId = lastSessionId(pod.log);
 		recordDelivery(outcome, pod.courierLog);
 	}
