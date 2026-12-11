@@ -69,6 +69,15 @@ struct ReconcileEffect
 	bool batchCleanupFailed;
 }
 
+/// Reconcile a read-only view of an Agent (e.g. an informer-cached one): works on a shallow copy
+/// because reconciling stamps status onto the Agent it is given.
+ReconcileEffect reconcileAgent(KubeClient client, string ns, const Agent agent, string agentImage, string now,
+	const Agent[] cached, BatchConfig batchConfig = BatchConfig.init,
+	RealtimeConfig realtimeConfig = RealtimeConfig.init)
+{
+	return reconcileAgent(client, ns, cast() agent, agentImage, now, cached, batchConfig, realtimeConfig);
+}
+
 /**
  * Reconcile one Agent: resolve its refs, decide the next action with the pure
  * `decide()` state machine, then apply the decision through the injected client.
