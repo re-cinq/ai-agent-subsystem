@@ -38,6 +38,7 @@ The recipe. It has a `spec` and no `status`.
 | `repos` | [] object | `{name, url, ref?, path?, token_secret?}`. |
 | `skills` | []string | Skill names staged into the run's `$HOME/.claude/skills` (and copied to `$HOME/.agents/skills` for Gemini CLI and Codex), fetched from `skills_source` as `<source>/<name>.tar.gz` with an `X-Agent-Model` header carrying the run's model. The recipe declares intent; each adapter realizes it. |
 | `skills_source` | string | Base URL of the skill/settings registry. The init also fetches `<source>/settings.json` (Claude's flat session settings) and `<source>/hooks/<vendor>.tar.gz` — the hook bundle for the vendor the `model` routes to, in that vendor's native format, extracted relative to `$HOME`. Empty means no fetch — the cloned repo's own `.claude/skills` is still staged and copied. |
+| `skills_source_authorization_secret` | string | An `agent-secrets` key whose value the init sends as the `Authorization` header of each `<source>/<name>.tar.gz` download, for a registry that serves each caller its own version of a skill. Only the init container gets it (as `AGENT_SKILLS_AUTHORIZATION`); the agent container does not. Empty means the downloads carry no credential. The settings and hook bundle fetches never send it. |
 | `conversation` | object | `{source, id?, pin?, headers_secret?}` — a previous run this one continues. The init restores its state before the agent starts; the supervisor saves this run's own state as `pin`. `id` is opaque to the subsystem. |
 
 ### `spec.batch`

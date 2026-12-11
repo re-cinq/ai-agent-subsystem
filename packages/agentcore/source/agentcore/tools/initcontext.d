@@ -26,6 +26,9 @@ struct InitContext
 	/// Recipe `resources.skillsSource` — the registry base URL skills + settings are
 	/// fetched from. Empty ⇒ no fetch (repo-own skills still stage).
 	string skillsSource;
+	/// Set when the controller injected a credential for the registry
+	/// (`AGENT_SKILLS_AUTHORIZATION`): each skill download then sends it.
+	bool skillsAuthorized;
 	/// Recipe `resources.conversation` — a previous run to continue. The
 	/// ConversationTool restores its state into the vendor's stateDir before the agent
 	/// starts. Empty id ⇒ fresh conversation.

@@ -292,6 +292,9 @@ type AgentResources struct {
 
 	SkillsSource string `json:"skills_source,omitempty"`
 
+	// Secret key whose value is sent as the Authorization header of each skill download.
+	SkillsSourceAuthorizationSecret string `json:"skills_source_authorization_secret,omitempty"`
+
 	Conversation ConversationRef `json:"conversation,omitzero"`
 }
 
