@@ -204,3 +204,58 @@ unittest // Gemini CLI final result usage report records agent_tokens_total per 
 	assertTokenSeries(samples, "gemini-3.5-flash-lite", "in", 10535);
 	assertTokenSeries(samples, "gemini-3.5-flash-lite", "out", 1);
 }
+
+unittest // negative, fractional-negative and non-numeric token counts in a result report never move the counter
+{
+	resetMetrics();
+	Agent agent;
+	agent.metadata.name = "hostile-run-1";
+	agent.metadata.creationTimestamp = "2026-10-09T10:00:00Z";
+	agent.status.startedAt = "2026-10-09T10:00:05Z";
+
+	enum output = `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"ok",`
+		~ `"modelUsage":{"claude-haiku-5-5":{"inputTokens":-500,"outputTokens":"12",`
+		~ `"cacheReadInputTokens":-0.5,"cacheCreationInputTokens":null}}}`;
+
+	recordRunEffect(agent, ReconcileEffect(false, "", Decision(ActionKind.complete, Phase.succeeded, 0, "", output)),
+		"2026-10-09T10:01:05Z");
+
+	parseAgentTokenSamples(renderMetrics()).length.should.equal(0);
+}
+
+unittest // a usage report on a line that is not the final result is not counted
+{
+	resetMetrics();
+	Agent agent;
+	agent.metadata.name = "not-result-run-1";
+	agent.metadata.creationTimestamp = "2026-10-09T10:00:00Z";
+	agent.status.startedAt = "2026-10-09T10:00:05Z";
+
+	enum output = `{"source":{"agent":"not-result-run-1"},"event":{"type":"assistant",`
+		~ `"modelUsage":{"claude-haiku-5-5":{"inputTokens":9,"outputTokens":9}}}}` ~ "\n"
+		~ `{"type":"turn.progress","stats":{"models":{"gemini-3.5-flash-lite":{"input_tokens":9,"output_tokens":9}}}}`
+		~ "\n" ~ `{"modelUsage":{"claude-haiku-5-5":{"inputTokens":9,"outputTokens":9}}}`;
+
+	recordRunEffect(agent, ReconcileEffect(false, "", Decision(ActionKind.complete, Phase.succeeded, 0, "", output)),
+		"2026-10-09T10:01:05Z");
+
+	parseAgentTokenSamples(renderMetrics()).length.should.equal(0);
+}
+
+unittest // a model name carrying quotes and backslashes cannot forge labels in the exposition text
+{
+	resetMetrics();
+	Agent agent;
+	agent.metadata.name = "label-run-1";
+	agent.metadata.creationTimestamp = "2026-10-09T10:00:00Z";
+	agent.status.startedAt = "2026-10-09T10:00:05Z";
+
+	enum output = `{"type":"result","subtype":"success","modelUsage":{"evil\",direction=\"out\\":{"inputTokens":3}}}`;
+
+	recordRunEffect(agent, ReconcileEffect(false, "", Decision(ActionKind.complete, Phase.succeeded, 0, "", output)),
+		"2026-10-09T10:01:05Z");
+
+	const text = renderMetrics();
+	text.should.contain(`agent_tokens_total{model="evil\",direction=\"out\\",reasoning="none",direction="in"} 3`);
+	assertTokenSeries(parseAgentTokenSamples(text), `evil",direction="out\`, "in", 3);
+}
