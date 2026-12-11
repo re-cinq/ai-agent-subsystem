@@ -24,6 +24,8 @@ Note: The D toolchain (`dub` / `dmd`) is not installed in this pod, so the red b
 - [x] Parse the final usage report (`type == "result"`, `modelUsage.<model>.costUSD`) from completed run output in `packages/controller/source/runmetrics.d` and record each model's cost when present (skipping when absent so unknown is never recorded as zero)
 - [x] Verify `/metrics` (`health.d`) exposes the updated `renderMetrics()` output and unit tests cover edge cases (malformed lines, non-object `modelUsage`, failed runs with usage reports)
 
+- [x] Refuse model names containing a line break (acceptance injection test still red in CI with escaping alone)
+
 ## Out of scope
 
 - Estimating or calculating cost from token counts for CLIs that do not report cost (such as Gemini or Codex)

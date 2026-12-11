@@ -141,6 +141,11 @@ void recordAgentCost(string model, double usd) nothrow
 	// A counter never decreases and a non-finite sample would poison its sum.
 	if (!(usd >= 0 && usd < double.infinity))
 		return;
+	// A model name with a line break is not a model name: refuse it rather than
+	// emit text a scraper or reader could take for a second series.
+	foreach (c; model)
+		if (c == '\n' || c == '\r')
+			return;
 	addCounter("agent_cost_usd_total", "Model cost per run at list price in USD, by model.",
 		`model="` ~ escapeLabelValue(model) ~ `"`, usd);
 }
@@ -443,6 +448,16 @@ unittest // recordAgentCost refuses negative and non-finite costs
 	recordAgentCost("m", -5);
 	recordAgentCost("m", double.nan);
 	recordAgentCost("m", double.infinity);
+
+	renderMetrics().should.not.contain("agent_cost_usd_total{");
+}
+
+unittest // recordAgentCost refuses a model name holding a line break
+{
+	resetMetrics();
+
+	recordAgentCost("evil\"} 1\ninjected_metric{x=\"", 0.25);
+	recordAgentCost("a\rb", 0.25);
 
 	renderMetrics().should.not.contain("agent_cost_usd_total{");
 }
