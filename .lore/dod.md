@@ -17,8 +17,8 @@ Note: The D toolchain (`dub` / `dmd`) is not installed in this pod, so the red b
 ## Facets
 
 - [x] Add an additive floating-point counter helper (`recordAgentCost(string model, double usd)`) in `packages/controller/source/metrics.d` for `agent_cost_usd_total`
-- [ ] Parse the final usage report (`type == "result"`, `modelUsage.<model>.costUSD`) from completed run output in `packages/controller/source/runmetrics.d` and record each model's cost when present (skipping when absent so unknown is never recorded as zero)
-- [ ] Verify `/metrics` (`health.d`) exposes the updated `renderMetrics()` output and unit tests cover edge cases (malformed lines, non-object `modelUsage`, failed runs with usage reports)
+- [x] Parse the final usage report (`type == "result"`, `modelUsage.<model>.costUSD`) from completed run output in `packages/controller/source/runmetrics.d` and record each model's cost when present (skipping when absent so unknown is never recorded as zero)
+- [x] Verify `/metrics` (`health.d`) exposes the updated `renderMetrics()` output and unit tests cover edge cases (malformed lines, non-object `modelUsage`, failed runs with usage reports)
 
 ## Out of scope
 

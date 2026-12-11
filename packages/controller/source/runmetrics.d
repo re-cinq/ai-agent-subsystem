@@ -1,12 +1,14 @@
 module runmetrics;
 
 import std.datetime.systime : SysTime;
+import std.json : JSONType, JSONValue, parseJSON;
+import std.string : lineSplitter;
 
 import agentcore.core.types : Phase;
 import agentcore.crds.agent : Agent;
 import agentcore.reconcile.reconcile : ActionKind;
 import agentcore.reconcile.reconcile_driver : ReconcileEffect;
-import metrics : recordBatchCleanupFailure, recordRunCompleted, recordRunDuration, recordRunFailure, recordRunQueued;
+import metrics : recordAgentCost, recordBatchCleanupFailure, recordRunCompleted, recordRunDuration, recordRunFailure, recordRunQueued;
 
 /// Turn what one reconcile decided into the run metrics: a start records how long
 /// the Agent waited since its creation; a terminal transition records the run's
@@ -46,7 +48,50 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 		recordRunDuration(cast(string) effect.decision.phase, secondsBetween(agent.status.startedAt, now));
 		if (effect.decision.failureReason.length)
 			recordRunFailure(effect.decision.phase == Phase.failed ? "job_failed" : "output_unavailable");
+		if (effect.decision.kind == ActionKind.complete)
+			recordCostFromOutput(effect.decision.output);
 		break;
+	}
+}
+
+/// Record each model's `modelUsage.<model>.costUSD` from the final `result` line of
+/// an agent CLI's output. A model that reported no numeric cost records nothing:
+/// unknown is not zero. Unparseable lines are skipped.
+void recordCostFromOutput(string output) nothrow
+{
+	try
+	{
+		foreach (line; output.lineSplitter)
+		{
+			JSONValue json;
+			try
+				json = parseJSON(line);
+			catch (Exception)
+				continue;
+			if (json.type != JSONType.object)
+				continue;
+			const type = "type" in json.object;
+			if (type is null || type.type != JSONType.string || type.str != "result")
+				continue;
+			const usage = "modelUsage" in json.object;
+			if (usage is null || usage.type != JSONType.object)
+				continue;
+			foreach (model, entry; usage.object)
+			{
+				if (entry.type != JSONType.object)
+					continue;
+				const cost = "costUSD" in entry.object;
+				if (cost is null)
+					continue;
+				if (cost.type == JSONType.float_)
+					recordAgentCost(model, cost.floating);
+				else if (cost.type == JSONType.integer)
+					recordAgentCost(model, cast(double) cost.integer);
+			}
+		}
+	}
+	catch (Exception)
+	{
 	}
 }
 
@@ -142,4 +187,11 @@ unittest // a model fallback start leaves the queue wait metric unchanged, since
 		"2026-10-09T10:05:00Z");
 
 	renderMetrics().should.equal(before);
+}
+
+unittest // malformed lines and a non-object modelUsage record no cost
+{
+	resetMetrics();
+	recordCostFromOutput("not json\n{\"type\":\"result\",\"modelUsage\":3}\n{\"type\":\"result\",\"modelUsage\":{\"m\":{\"costUSD\":\"x\"}}}");
+	renderMetrics().should.not.contain("agent_cost_usd_total");
 }
