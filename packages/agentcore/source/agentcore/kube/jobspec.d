@@ -194,7 +194,7 @@ Json buildJob(Agent agent, Station station, AgentDefinition definition, string a
 	// token and the courier pushes with it, each in a container the agent cannot reach.
 	auto template_ = wirePodTemplate(deepCopy(station.spec.template_), commandFor(argv),
 		delivering ? withoutGitCredentials(env, recipe.resources.repos) : env,
-		initEnv(env, agent.spec.files), agentImage);
+		initEnv(env, agent.spec.files, recipe.resources.skillsSourceAuthorizationSecret), agentImage);
 	template_ = withRunMetadata(template_, agent, station);
 	if (realtime)
 		template_ = servingPrompts(template_);
@@ -783,8 +783,19 @@ private Json secretEnv(string name, string key, bool optional = false)
 /// environment the untrusted agent runs in. Each `headers_secret` is injected as an
 /// env var of the same name (the sink convention), replacing any run-env entry of that
 /// name so it always resolves the key it names; a controller-owned name is blanked, as
-/// for sinks, so it can never resolve to the controller's own value.
-private Json initEnv(Json runEnv_, const InputFile[] declared)
+/// for sinks, so it can never resolve to the controller's own value. The skills
+/// registry's credential rides here too, under the controller's own name.
+private Json initEnv(Json runEnv_, const InputFile[] declared, string skillsAuthorizationSecret)
+{
+	auto env = withInputFiles(runEnv_, declared);
+	if (skillsAuthorizationSecret.length == 0)
+		return env;
+	auto entries = env.get!(Json[]).dup;
+	entries ~= secretEnv(envSkillsAuthorization, skillsAuthorizationSecret);
+	return Json(entries);
+}
+
+private Json withInputFiles(Json runEnv_, const InputFile[] declared)
 {
 	if (declared.length == 0)
 		return runEnv_;
@@ -1068,7 +1079,7 @@ enum pathEnv = "PATH";
 bool isReservedEnvName(string name) @safe pure nothrow
 {
 	static immutable string[] reserved = [
-		envSinks, envRepos, envSkills, envSkillsSource, envConversationSource, envConversationId,
+		envSinks, envRepos, envSkills, envSkillsSource, envSkillsAuthorization, envConversationSource, envConversationId,
 		envConversationPin, envConversationAuth,
 		envSelect, envWatch, envFiles, envMcpServers, envWorkspace, envParameters, envGitCredential, envGitCredentialUrl, envTargetRepo,
 		envBranch, envModel, envAgentName, envStationName, envTaskId, envPodName,
@@ -1780,6 +1791,42 @@ unittest
 		if (entry["name"].get!string == "files-auth")
 			entries++;
 	entries.should.equal(1);
+}
+
+unittest
+{
+	// The skills registry's credential reaches the init container only, under a name the
+	// controller owns, so a skill download authenticates and the agent never holds it.
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	definition.spec.resources.skillsSourceAuthorizationSecret = "registry-auth";
+
+	auto job = buildJob(agent, station, definition, "img");
+
+	envSecretKey(initContainerOf(job), "AGENT_SKILLS_AUTHORIZATION").should.equal("registry-auth");
+	envSecretKey(agentContainer(job), "AGENT_SKILLS_AUTHORIZATION").should.equal("");
+	envSecretKey(agentContainer(job), "registry-auth").should.equal("");
+}
+
+unittest
+{
+	// No credential named: the init gets no AGENT_SKILLS_AUTHORIZATION at all.
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+
+	auto init = initContainerOf(buildJob(agent, station, definition, "img"));
+
+	envSecretKey(init, "AGENT_SKILLS_AUTHORIZATION").should.equal("");
+}
+
+unittest
+{
+	// A recipe cannot set the credential's variable itself: the name is the controller's.
+	isReservedEnvName("AGENT_SKILLS_AUTHORIZATION").should.equal(true);
 }
 
 unittest

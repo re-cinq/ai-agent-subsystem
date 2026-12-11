@@ -206,6 +206,9 @@ spec:
                         type: string
                     skills_source:
                       type: string
+                    skills_source_authorization_secret:
+                      type: string
+                      description: "Secret key whose value is sent as the Authorization header of each skill download."
                     conversation:
                       type: object
                       properties:
@@ -523,6 +526,9 @@ spec:
                         type: string
                     skills_source:
                       type: string
+                    skills_source_authorization_secret:
+                      type: string
+                      description: "Secret key whose value is sent as the Authorization header of each skill download."
                     conversation:
                       type: object
                       properties:

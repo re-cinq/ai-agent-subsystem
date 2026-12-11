@@ -71,6 +71,8 @@ enum deadlineExitCode = 124;
 enum envSkills = "AGENT_SKILLS";
 // Base URL of the skill/settings registry the init fetches skills + settings from.
 enum envSkillsSource = "AGENT_SKILLS_SOURCE";
+// The Authorization value the init sends with each skill download; init container only.
+enum envSkillsAuthorization = "AGENT_SKILLS_AUTHORIZATION";
 // A previous run this one continues: the base URL its state archive is fetched from,
 // and the opaque id identifying it. Empty id ⇒ fresh conversation.
 enum envConversationSource = "AGENT_CONVERSATION_SOURCE";

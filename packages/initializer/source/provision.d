@@ -20,7 +20,7 @@ import agentcore.crds.enums : SinkType;
 import agentcore.core.env : defaultWorkspace, envConversationAuth,
 	envConversationAuthValue, envConversationId,
 	envConversationSource, envDelivery, envFiles, envGitCredentialUrl, envMcpServers, envModel,
-	envRepos, envSkills, envSkillsSource, envWorkspace;
+	envRepos, envSkills, envSkillsAuthorization, envSkillsSource, envWorkspace;
 import agentcore.vendors.select : agentForModel;
 import agentcore.output.event : EventSource, sourceFromEnv;
 import agentcore.core.exec : findExecutable;
@@ -54,6 +54,7 @@ InitContext contextFromEnv()
 	ctx.courierDelivers = environment.get(envDelivery, "").length > 0;
 	ctx.skills = parseSkills(environment.get(envSkills, ""));
 	ctx.skillsSource = environment.get(envSkillsSource, "");
+	ctx.skillsAuthorized = environment.get(envSkillsAuthorization, "").length > 0;
 	ctx.conversationSource = environment.get(envConversationSource, "");
 	ctx.conversationId = environment.get(envConversationId, "");
 	// Where to restore INTO is the vendor's business, not the init's — Claude and

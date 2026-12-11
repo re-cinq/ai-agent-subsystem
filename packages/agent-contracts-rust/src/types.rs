@@ -520,6 +520,9 @@ pub struct AgentResources {
     pub skills: Option<Vec<String>>,
     #[serde(rename = "skills_source", default, skip_serializing_if = "Option::is_none")]
     pub skills_source: Option<String>,
+    /// Secret key whose value is sent as the Authorization header of each skill download.
+    #[serde(rename = "skills_source_authorization_secret", default, skip_serializing_if = "Option::is_none")]
+    pub skills_source_authorization_secret: Option<String>,
     #[serde(rename = "conversation", default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<ConversationRef>,
 }

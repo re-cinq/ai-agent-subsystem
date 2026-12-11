@@ -24,6 +24,12 @@ struct AgentResources
 	// Empty ⇒ no fetch (skills off). Provided by the consumer — kept out of
 	// the subsystem so it stays consumer-agnostic.
 	@optional @wire("skills_source") string skillsSource;
+	// Names a key in the agent's secret whose value the init sends as the
+	// `Authorization` header of each skill download, for a registry that serves a
+	// caller its own version of a skill. Empty ⇒ the download carries no credential.
+	@optional @wire("skills_source_authorization_secret") @Description(
+		"Secret key whose value is sent as the Authorization header of each skill download.")
+	string skillsSourceAuthorizationSecret;
 	// A previous run this one continues (#188 sibling): the init restores the prior
 	// state into the vendor's stateDir and the adapter resumes it. Opaque to the
 	// subsystem — what the id groups is the consumer's business.
@@ -34,5 +40,6 @@ struct AgentResources
 {
 	static assert(jsonNameOf!(AgentResources.skills) == "skills");
 	static assert(jsonNameOf!(AgentResources.skillsSource) == "skills_source");
+	static assert(jsonNameOf!(AgentResources.skillsSourceAuthorizationSecret) == "skills_source_authorization_secret");
 	static assert(jsonNameOf!(AgentResources.mcpServers) == "mcp_servers");
 }

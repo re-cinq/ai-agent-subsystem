@@ -1,6 +1,6 @@
 module agentcore.tools.skills_tool;
 
-import agentcore.core.env : envModel, envSkillsSource;
+import agentcore.core.env : envModel, envSkillsAuthorization, envSkillsSource;
 import agentcore.kube.bundle : agentsSkillsDir, claudeConfigDir, claudeSkillsDir, claudeSettingsPath;
 import agentcore.tools.initcontext : InitContext;
 import agentcore.tools.skills : safeSkillName;
@@ -16,7 +16,8 @@ import agentcore.tools.tool : Tool;
 ///  1. copy the cloned repo's own `.claude/skills` (its conventions);
 ///  2. when a source is set: fetch the registry's `settings.json` (org session hooks);
 ///  3. fetch each recipe-named skill as `<source>/<name>.tar.gz` and extract it, sending
-///     the run's model in an `X-Agent-Model` header a registry may use to tailor a skill;
+///     the run's model in an `X-Agent-Model` header a registry may use to tailor a skill,
+///     and the recipe's registry credential, when it names one, as `Authorization`;
 ///  4. always, copy the staged skills into `$HOME/.agents/skills` (a copy: Codex skips
 ///     symlinks), so a repo's own skills reach Gemini and Codex too.
 /// The source and model are read from the env at run time (`"$AGENT_SKILLS_SOURCE"`,
@@ -68,6 +69,10 @@ private string[][] registrySteps(in InitContext ctx) @safe
 	// The registry URL and model, read from the env so they never enter the command string.
 	const src = "\"$" ~ envSkillsSource ~ "\"";
 	const modelHeader = "-H \"X-Agent-Model: $" ~ envModel ~ "\"";
+	// The registry's credential goes to curl on stdin, so it never appears in an argv.
+	const download = ctx.skillsAuthorized
+		? "printf 'Authorization: %s\\n' \"$" ~ envSkillsAuthorization ~ "\" | curl -fsSL -H @- "
+		: "curl -fsSL ";
 
 	// (2) org settings.json (session hooks) from the registry root.
 	string[][] steps = [[
@@ -82,7 +87,7 @@ private string[][] registrySteps(in InitContext ctx) @safe
 		if (safeSkillName(skill))
 			steps ~= [
 				"sh", "-c",
-				"mkdir -p " ~ claudeSkillsDir ~ " && curl -fsSL " ~ modelHeader ~ " " ~ src ~ "/" ~ skill
+				"mkdir -p " ~ claudeSkillsDir ~ " && " ~ download ~ modelHeader ~ " " ~ src ~ "/" ~ skill
 					~ ".tar.gz | tar -xz -C " ~ claudeSkillsDir ~ " 2>/dev/null || true",
 			];
 
@@ -140,4 +145,33 @@ version (unittest) import std.algorithm.searching : canFind, any;
 	steps.any!(s => s[2].canFind("gemini-4-argon")).should.equal(false);
 	steps[$ - 1][2].canFind("/agent/.agents/skills").should.equal(true);
 	steps[$ - 1][2].canFind("/agent/.claude/skills/.").should.equal(true);
+}
+
+@safe unittest
+{
+	// With a registry credential, each skill download sends it as the Authorization
+	// header on curl's stdin: the value is read from the env and never enters an argv.
+	InitContext ctx;
+	ctx.workspaceDir = "/workspace";
+	ctx.skillsSource = "https://registry.example/skills";
+	ctx.skills = ["review-checklist"];
+	ctx.skillsAuthorized = true;
+	auto steps = (new SkillsTool).steps(ctx);
+
+	steps[2][2].canFind(
+		`printf 'Authorization: %s\n' "$AGENT_SKILLS_AUTHORIZATION" | curl -fsSL -H @- -H "X-Agent-Model: $AGENT_MODEL"`)
+		.should.equal(true);
+	steps[2][2].canFind("/review-checklist.tar.gz | tar -xz").should.equal(true);
+}
+
+@safe unittest
+{
+	// Without one, the download carries no Authorization header and reads no credential.
+	InitContext ctx;
+	ctx.workspaceDir = "/workspace";
+	ctx.skillsSource = "https://registry.example/skills";
+	ctx.skills = ["review-checklist"];
+	auto steps = (new SkillsTool).steps(ctx);
+
+	steps.any!(s => s[2].canFind("AGENT_SKILLS_AUTHORIZATION")).should.equal(false);
 }

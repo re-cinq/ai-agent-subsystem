@@ -631,6 +631,13 @@ public sealed class AgentResources
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SkillsSource { get; set; }
 
+    /// <summary>
+    /// Secret key whose value is sent as the Authorization header of each skill download.
+    /// </summary>
+    [JsonPropertyName("skills_source_authorization_secret")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SkillsSourceAuthorizationSecret { get; set; }
+
     [JsonPropertyName("conversation")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ConversationRef? Conversation { get; set; }

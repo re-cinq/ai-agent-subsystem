@@ -28,6 +28,12 @@ public class AgentResources {
     @JsonProperty("skills_source")
     private String skillsSource;
 
+    /**
+     * Secret key whose value is sent as the Authorization header of each skill download.
+     */
+    @JsonProperty("skills_source_authorization_secret")
+    private String skillsSourceAuthorizationSecret;
+
     @JsonProperty("conversation")
     private ConversationRef conversation;
 
@@ -79,6 +85,14 @@ public class AgentResources {
         this.skillsSource = skillsSource;
     }
 
+    public String getSkillsSourceAuthorizationSecret() {
+        return skillsSourceAuthorizationSecret;
+    }
+
+    public void setSkillsSourceAuthorizationSecret(String skillsSourceAuthorizationSecret) {
+        this.skillsSourceAuthorizationSecret = skillsSourceAuthorizationSecret;
+    }
+
     public ConversationRef getConversation() {
         return conversation;
     }
@@ -96,12 +110,13 @@ public class AgentResources {
             && Objects.equals(repos, that.repos)
             && Objects.equals(skills, that.skills)
             && Objects.equals(skillsSource, that.skillsSource)
+            && Objects.equals(skillsSourceAuthorizationSecret, that.skillsSourceAuthorizationSecret)
             && Objects.equals(conversation, that.conversation);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(env, secrets, mcpServers, repos, skills, skillsSource, conversation);
+        return Objects.hash(env, secrets, mcpServers, repos, skills, skillsSource, skillsSourceAuthorizationSecret, conversation);
     }
 
     @Override
@@ -113,6 +128,7 @@ public class AgentResources {
             + "repos=" + repos + ", "
             + "skills=" + skills + ", "
             + "skillsSource=" + skillsSource + ", "
+            + "skillsSourceAuthorizationSecret=" + skillsSourceAuthorizationSecret + ", "
             + "conversation=" + conversation
             + "}";
     }

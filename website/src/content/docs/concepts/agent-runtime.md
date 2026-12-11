@@ -360,6 +360,12 @@ Each skill fetch sends the run's model in an `X-Agent-Model` header (read from `
 time, empty when the run names no model). A registry may use it to tailor a skill to the model that
 will read it; one that ignores the header serves every model the same tarball.
 
+A recipe that sets `resources.skills_source_authorization_secret` names an `agent-secrets` key, and each
+skill fetch then also sends that key's value as its `Authorization` header. A registry can use it to
+serve one caller a version of a skill another caller does not get. The value is given to the init
+container alone, as `AGENT_SKILLS_AUTHORIZATION`, and reaches `curl` on stdin; the agent container never
+holds it. The `settings.json` and hook bundle fetches do not send it.
+
 Skills are **fetched, never baked**. Nothing org-specific lives in the agent image, so the subsystem
 stays consumer-agnostic: the recipe declares intent and hands over a URL, and the subsystem knows
 nothing of the registry beyond it. The URL is read from `$AGENT_SKILLS_SOURCE` at run time so a

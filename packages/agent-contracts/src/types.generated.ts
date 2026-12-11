@@ -88,6 +88,8 @@ export interface AgentResources {
   repos?: RepoRef[];
   skills?: string[];
   skills_source?: string;
+  /** Secret key whose value is sent as the Authorization header of each skill download. */
+  skills_source_authorization_secret?: string;
   conversation?: ConversationRef;
 }
 

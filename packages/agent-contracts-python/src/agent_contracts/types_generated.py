@@ -209,6 +209,9 @@ class AgentResources(_Model):
     repos: list[RepoRef] | None = Field(default=None, alias="repos")
     skills: list[str] | None = Field(default=None, alias="skills")
     skills_source: str | None = Field(default=None, alias="skills_source")
+    skills_source_authorization_secret: str | None = Field(default=None, alias="skills_source_authorization_secret")
+    """Secret key whose value is sent as the Authorization header of each skill download."""
+
     conversation: ConversationRef | None = Field(default=None, alias="conversation")
 
 
