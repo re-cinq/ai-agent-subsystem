@@ -19,9 +19,9 @@ The red bar is CI's to show (this pod has no D toolchain): CI job `build-test` i
 
 ## Facets
 
-- [ ] Add a counter increment helper in `packages/controller/source/metrics.d` that adds a token count `amount` (not just `+ 1`) and records `agent_tokens_total` with labels `model`, `reasoning`, and `direction`.
-- [ ] Parse the final CLI usage report from `effect.decision.output` (supporting both supervisor-wrapped `{"source":...,"event":...}` envelopes and bare CLI lines, for Claude `result`, Gemini `result`, and Codex `turn.completed`) on run completion in `packages/controller/source/runmetrics.d`.
-- [ ] Populate `reasoning` with a consistent default (such as `""` or `"none"`) when the recipe/CLI carries no reasoning level, and skip or handle zero-valued directions consistently.
+- [x] Add a counter increment helper in `packages/controller/source/metrics.d` that adds a token count `amount` (not just `+ 1`) and records `agent_tokens_total` with labels `model`, `reasoning`, and `direction`.
+- [x] Parse the final CLI usage report from `effect.decision.output` (supporting both supervisor-wrapped `{"source":...,"event":...}` envelopes and bare CLI lines, for Claude `result`, Gemini `result`, and Codex `turn.completed`) on run completion in `packages/controller/source/runmetrics.d`.
+- [x] Populate `reasoning` with a consistent default (such as `""` or `"none"`) when the recipe/CLI carries no reasoning level, and skip or handle zero-valued directions consistently.
 - [ ] Update `website/src/content/docs/concepts/controller-lifecycle.md` and `CHANGELOG.md` if appropriate once tests pass.
 
 ## Out of scope

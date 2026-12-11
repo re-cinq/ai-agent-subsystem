@@ -161,12 +161,35 @@ void recordLeadership(bool isLeader) nothrow
 		isLeader ? 1 : 0);
 }
 
-private void addCounter(string name, string help, string labels) nothrow
+/// Add `amount` tokens to `agent_tokens_total` for a model, reasoning level and
+/// direction (in, out, cache_read or cache_write). Zero amounts create no series.
+void recordAgentTokens(string model, string reasoning, string direction, double amount) nothrow
+{
+	if (amount <= 0)
+		return;
+	addCounter("agent_tokens_total", "Agent CLI tokens per run, by model, reasoning level and direction.",
+		`model="` ~ escapeLabel(model) ~ `",reasoning="` ~ escapeLabel(reasoning) ~ `",direction="` ~ direction ~ `"`,
+		amount);
+}
+
+private string escapeLabel(string value) nothrow
+{
+	string escaped;
+	foreach (c; value)
+	{
+		if (c == '\\' || c == '"')
+			escaped ~= '\\';
+		escaped ~= c == '\n' ? 'n' : c;
+	}
+	return escaped;
+}
+
+private void addCounter(string name, string help, string labels, double amount = 1) nothrow
 {
 	try
 	{
 		declared[name] = Declared(Kind.counter, help);
-		counterValues[seriesKey(name, labels)] += 1;
+		counterValues[seriesKey(name, labels)] += amount;
 	}
 	catch (Exception)
 	{
@@ -384,4 +407,19 @@ unittest
 	text.should.contain(`controller_run_failures_total{kind="job_failed"} 1`);
 	text.should.contain(`controller_run_queue_seconds_bucket{le="4"} 1`);
 	text.should.contain("controller_run_queue_seconds_count 1");
+}
+
+unittest // recordAgentTokens adds the amount, keeps directions apart and skips zero
+{
+	resetMetrics();
+
+	recordAgentTokens("m1", "none", "in", 5);
+	recordAgentTokens("m1", "none", "in", 7);
+	recordAgentTokens("m1", "none", "cache_read", 0);
+
+	const text = renderMetrics();
+
+	text.should.contain("# TYPE agent_tokens_total counter");
+	text.should.contain(`agent_tokens_total{model="m1",reasoning="none",direction="in"} 12`);
+	text.should.not.contain("cache_read");
 }
