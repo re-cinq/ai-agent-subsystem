@@ -138,6 +138,9 @@ void recordRunQueued(double waitSeconds) nothrow
 /// recorded: unknown is not zero, so callers skip a run that reported none.
 void recordAgentCost(string model, double usd) nothrow
 {
+	// A counter never decreases and a non-finite sample would poison its sum.
+	if (!(usd >= 0 && usd < double.infinity))
+		return;
 	addCounter("agent_cost_usd_total", "Model cost per run at list price in USD, by model.",
 		`model="` ~ escapeLabelValue(model) ~ `"`, usd);
 }
@@ -431,4 +434,15 @@ unittest // recordAgentCost accumulates fractional USD per model as a counter
 	text.should.contain("# TYPE agent_cost_usd_total counter");
 	text.should.contain(`agent_cost_usd_total{model="claude-haiku-5-5"} 0.75`);
 	text.should.contain(`agent_cost_usd_total{model="claude-sonnet-5-5"} 0.125`);
+}
+
+unittest // recordAgentCost refuses negative and non-finite costs
+{
+	resetMetrics();
+
+	recordAgentCost("m", -5);
+	recordAgentCost("m", double.nan);
+	recordAgentCost("m", double.infinity);
+
+	renderMetrics().should.not.contain("agent_cost_usd_total{");
 }
