@@ -2,6 +2,13 @@ module agentcore.kube.quantity;
 
 import std.algorithm.searching : endsWith;
 import std.conv : to;
+import std.math : isFinite;
+
+/// A request is never negative, NaN or infinite; such values read as 0.
+private double requestOrZero(double value) pure nothrow @nogc
+{
+	return value.isFinite && value > 0 ? value : 0;
+}
 
 /// CPU cores in a Kubernetes quantity such as `"500m"`, `"2"` or `"0.5"`; 0 when it is
 /// unreadable, so a malformed request drops a sample rather than failing a reconcile.
@@ -10,8 +17,8 @@ double parseCpuCores(string quantity) nothrow
 	try
 	{
 		if (quantity.endsWith("m"))
-			return quantity[0 .. $ - 1].to!double / 1000.0;
-		return quantity.to!double;
+			return requestOrZero(quantity[0 .. $ - 1].to!double / 1000.0);
+		return requestOrZero(quantity.to!double);
 	}
 	catch (Exception)
 		return 0;
@@ -28,9 +35,9 @@ double parseMemoryBytes(string quantity) nothrow
 		foreach (i, suffix; suffixes)
 		{
 			if (quantity.endsWith(suffix))
-				return quantity[0 .. $ - suffix.length].to!double * factors[i];
+				return requestOrZero(quantity[0 .. $ - suffix.length].to!double * factors[i]);
 		}
-		return quantity.to!double;
+		return requestOrZero(quantity.to!double);
 	}
 	catch (Exception)
 		return 0;
@@ -59,8 +66,6 @@ unittest // memory quantities read as bytes in binary and decimal units
 
 unittest // a negative, NaN or infinite quantity is not a request and reads as 0, never as a negative or poisoned counter
 {
-	import std.math : isFinite;
-
 	parseCpuCores("-500m").should.equal(0);
 	parseCpuCores("-2").should.equal(0);
 	parseCpuCores("nan").isFinite.should.equal(true);

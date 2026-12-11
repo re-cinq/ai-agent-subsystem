@@ -26,7 +26,7 @@ The red bar is CI's to show because this pod has no D toolchain (`dub`/`dmd` are
 - [x] Escape the `model` label value (backslash, quote, newline) in `recordPodCompute` (test-gaps item 1; unittest in `metrics.d`).
 
 - [x] A run whose duration is not positive and finite records no pod compute (test-gaps item 1).
-- [ ] `parseCpuCores` / `parseMemoryBytes` return 0 for negative, NaN or infinite quantities (test-gaps item 2; unittest in `quantity.d`).
+- [x] `parseCpuCores` / `parseMemoryBytes` return 0 for negative, NaN or infinite quantities (test-gaps item 2; unittest in `quantity.d`).
 
 ## Out of scope
 
