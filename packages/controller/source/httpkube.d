@@ -594,9 +594,19 @@ LeaseRecord parseLeaseRecord(Json lease)
 private immutable infrastructureWaitingReasons = ["ImagePullBackOff", "ErrImagePull", "InvalidImageName",
 	"CreateContainerConfigError", "CreateContainerError"];
 
+/// `object[key]` when `object` is a JSON object holding `key`, else `Json.undefined`.
+private Json member(Json object, string key)
+{
+	if (object.type != Json.Type.object)
+		return Json.undefined;
+	auto found = key in object;
+	return found is null ? Json.undefined : *found;
+}
+
 private Json[] listAt(Json object, string key)
 {
-	return object.type == Json.Type.object ? object[key].opt!(Json[])(null) : null;
+	auto list = member(object, key);
+	return list.type == Json.Type.array ? list.get!(Json[]) : null;
 }
 
 /// Whether the pod object `pod` failed for lack of a precondition rather than because the
@@ -607,22 +617,20 @@ private bool podInfrastructureFailure(Json pod)
 	auto status = "status" in pod;
 	if (status is null || status.type != Json.Type.object)
 		return false;
-	if ((*status)["reason"].opt!string("") == "Evicted")
+	if (member(*status, "reason").opt!string("") == "Evicted")
 		return true;
 	foreach (container; listAt(*status, "containerStatuses") ~ listAt(*status, "initContainerStatuses"))
 	{
-		auto state = container.type == Json.Type.object ? container["state"] : Json.undefined;
-		if (state.type != Json.Type.object)
-			continue;
-		if (infrastructureWaitingReasons.canFind(state["waiting"]["reason"].opt!string("")))
+		auto state = member(container, "state");
+		if (infrastructureWaitingReasons.canFind(member(member(state, "waiting"), "reason").opt!string("")))
 			return true;
-		if (state["terminated"]["reason"].opt!string("") == "OOMKilled")
+		if (member(member(state, "terminated"), "reason").opt!string("") == "OOMKilled")
 			return true;
 	}
 	foreach (container; listAt(*status, "initContainerStatuses"))
 	{
-		auto terminated = container.type == Json.Type.object ? container["state"]["terminated"] : Json.undefined;
-		if (terminated.type == Json.Type.object && terminated["exitCode"].opt!long(0) != 0)
+		auto terminated = member(member(container, "state"), "terminated");
+		if (terminated.type == Json.Type.object && member(terminated, "exitCode").opt!long(0) != 0)
 			return true;
 	}
 	return false;
@@ -638,8 +646,9 @@ unittest // an evicted, OOM-killed, unpullable or init-failed pod is infrastruct
 		infra(`{"status":{"containerStatuses":[{"state":{"waiting":{"reason":"ImagePullBackOff"}}}]}}`),
 		infra(`{"status":{"initContainerStatuses":[{"state":{"terminated":{"exitCode":28,"reason":"Error"}}}]}}`),
 		infra(`{"status":{"containerStatuses":[{"state":{"terminated":{"exitCode":42,"reason":"Error"}}}]}}`),
+		infra(`{"status":{"containerStatuses":[{"state":{"running":{}}}],"initContainerStatuses":[{"state":{"terminated":{"exitCode":0}}}]}}`),
 		infra(`{}`),
-	].should.equal([true, true, true, true, false, false]);
+	].should.equal([true, true, true, true, false, false, false]);
 }
 
 /// Whether the pod object `pod` declares a container named `name`.
