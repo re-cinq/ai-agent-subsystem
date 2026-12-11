@@ -16,6 +16,10 @@ Note: The D toolchain (`dub` / `dmd`) is not installed in this pod, so the red b
 
 ## Facets
 
+- [x] Escape `\`, `"` and newline in the `model` label so CLI output cannot inject series (test-gaps item 1)
+- [ ] Refuse negative or non-finite costUSD (test-gaps item 2)
+- [ ] Record only the last `result` line (test-gaps item 3)
+
 - [x] Add an additive floating-point counter helper (`recordAgentCost(string model, double usd)`) in `packages/controller/source/metrics.d` for `agent_cost_usd_total`
 - [x] Parse the final usage report (`type == "result"`, `modelUsage.<model>.costUSD`) from completed run output in `packages/controller/source/runmetrics.d` and record each model's cost when present (skipping when absent so unknown is never recorded as zero)
 - [x] Verify `/metrics` (`health.d`) exposes the updated `renderMetrics()` output and unit tests cover edge cases (malformed lines, non-object `modelUsage`, failed runs with usage reports)

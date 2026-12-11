@@ -139,7 +139,31 @@ void recordRunQueued(double waitSeconds) nothrow
 void recordAgentCost(string model, double usd) nothrow
 {
 	addCounter("agent_cost_usd_total", "Model cost per run at list price in USD, by model.",
-		`model="` ~ model ~ `"`, usd);
+		`model="` ~ escapeLabelValue(model) ~ `"`, usd);
+}
+
+/// Escape a label value per the Prometheus text format: `\`, `"` and newline.
+private string escapeLabelValue(string value) nothrow
+{
+	auto result = appender!string;
+	foreach (c; value)
+	{
+		switch (c)
+		{
+		case '\\':
+			result ~= `\\`;
+			break;
+		case '"':
+			result ~= `\"`;
+			break;
+		case '\n':
+			result ~= `\n`;
+			break;
+		default:
+			result ~= c;
+		}
+	}
+	return result[];
 }
 
 // `format` is not nothrow by type, though formatting an int cannot fail.
