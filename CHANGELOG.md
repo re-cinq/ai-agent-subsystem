@@ -6,6 +6,8 @@ the npm package versions.
 
 ## Unreleased
 
+## v0.21.8
+
 ### Added
 
 - **A skill download can carry a credential.** `resources.skills_source_authorization_secret` is a new optional field of a recipe, naming an `agent-secrets` key. The init sends that key's value as the `Authorization` header of each `<skills_source>/<name>.tar.gz` download, so a registry can tell callers apart and serve each its own version of a skill. The value reaches the init container only, as `AGENT_SKILLS_AUTHORIZATION`, goes to `curl` on stdin and never appears in an argv; the agent container does not get it, and a recipe cannot set that variable itself. The settings and hook bundle fetches are unchanged. Unset, nothing changes.
