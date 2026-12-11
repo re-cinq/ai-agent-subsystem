@@ -29,6 +29,7 @@ struct PodResult
 	int exitCode;
 	string log;
 	string courierLog;
+	string killReason; /// "oom" or "evicted" when the kubelet ended the pod, else ""
 }
 
 /// The Kubernetes operations the reconcile driver needs, behind an interface so

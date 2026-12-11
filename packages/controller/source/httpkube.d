@@ -277,7 +277,7 @@ final class HttpKubeClient : KubeClient, LeaseClient, AgentInformerClient, Model
 			config.maxOutputBytes);
 		const courierLog = hasContainer(pod, courierContainerName)
 			? getText(podLogUrl(ns, podName, courierContainerName), "courier logs for " ~ podName) : "";
-		return PodResult(agentExitCode(pod), log, courierLog);
+		return PodResult(agentExitCode(pod), log, courierLog, podKillReason(pod));
 	}
 
 	override string secretValue(string ns, string name, string key)
@@ -601,6 +601,44 @@ unittest // a pod declaring a courier has one and a pod without it, or without a
 
 	[hasContainer(courier, "courier"), hasContainer(plain, "courier"), hasContainer(Json.emptyObject, "courier")]
 		.should.equal([true, false, false]);
+}
+
+/// Why the kubelet ended the pod, as the `reason` label of
+/// `agent_runs_killed_without_usage_total`: "oom" for an `OOMKilled` agent container,
+/// "evicted" for a pod evicted by the node, "" when neither says so.
+private string podKillReason(Json pod)
+{
+	if (pod.type != Json.Type.object)
+		return "";
+	auto status = "status" in pod;
+	if (status is null || status.type != Json.Type.object)
+		return "";
+	if (auto reason = "reason" in *status)
+		if (reason.type == Json.Type.string && reason.get!string == "Evicted")
+			return "evicted";
+	auto containers = "containerStatuses" in *status;
+	if (containers is null || containers.type != Json.Type.array)
+		return "";
+	foreach (container; containers.get!(Json[]))
+	{
+		if (container.type != Json.Type.object || container["name"].opt!string("") != agentContainerName)
+			continue;
+		auto state = "state" in container;
+		auto terminated = state !is null && state.type == Json.Type.object ? "terminated" in *state : null;
+		if (terminated !is null && terminated.type == Json.Type.object
+			&& (*terminated)["reason"].opt!string("") == "OOMKilled")
+			return "oom";
+	}
+	return "";
+}
+
+unittest // an OOMKilled agent container reads as oom, an Evicted pod as evicted, a plain failure as neither
+{
+	const oom = parseJsonString(`{"status":{"containerStatuses":[{"name":"agent","state":{"terminated":{"exitCode":137,"reason":"OOMKilled"}}}]}}`);
+	const evicted = parseJsonString(`{"status":{"phase":"Failed","reason":"Evicted"}}`);
+	const plain = parseJsonString(`{"status":{"containerStatuses":[{"name":"agent","state":{"terminated":{"exitCode":1,"reason":"Error"}}}]}}`);
+
+	[podKillReason(oom), podKillReason(evicted), podKillReason(plain)].should.equal(["oom", "evicted", ""]);
 }
 
 private string leaseField(Json lease, string section, string key)

@@ -632,6 +632,7 @@ private void enrichFromPod(KubeClient client, string ns, string jobName, ref Job
 		outcome.agentFailed = outcome.state == JobState.failed && agentCliFailed(pod.exitCode, outcome.reason);
 		outcome.exitCode = coherentExitCode(outcome.state, pod.exitCode);
 		outcome.output = pod.log;
+		outcome.killReason = pod.killReason;
 		outcome.sessionId = lastSessionId(pod.log);
 		recordDelivery(outcome, pod.courierLog);
 	}

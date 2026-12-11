@@ -22,6 +22,7 @@ struct JobOutcome
 	string sessionId;
 	string prUrl;
 	bool agentFailed; /// the agent CLI itself failed, see agentCliFailed
+	string killReason; /// "oom" or "evicted" when the kubelet ended the run's pod, else ""
 }
 
 /// Reconcile the Job-level state with a pod-reported exit code so `status` never
