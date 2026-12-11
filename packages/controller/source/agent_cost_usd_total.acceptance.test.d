@@ -83,3 +83,47 @@ unittest // completed runs with no cost reported record nothing for agent_cost_u
 
 	renderMetrics().should.not.contain("agent_cost_usd_total");
 }
+
+unittest // a model name from CLI output cannot inject lines into the /metrics exposition
+{
+	resetMetrics();
+
+	const injectingOutput =
+		`{"type":"result","subtype":"success","modelUsage":{"evil\"} 1\ninjected_metric{x=\"":{"costUSD":0.25,"costBasis":"list"}}}`;
+
+	recordRunEffect(completedRun("run-inject"),
+		ReconcileEffect(false, "", Decision(ActionKind.complete, Phase.succeeded, 0, "", injectingOutput)),
+		"2026-10-09T10:01:00Z");
+
+	renderMetrics().should.not.contain("\ninjected_metric");
+}
+
+unittest // a negative costUSD is refused: a counter never decreases
+{
+	resetMetrics();
+
+	const negativeOutput =
+		`{"type":"result","subtype":"success","modelUsage":{"claude-haiku-5-5":{"costUSD":-5,"costBasis":"list"}}}`;
+
+	recordRunEffect(completedRun("run-negative"),
+		ReconcileEffect(false, "", Decision(ActionKind.complete, Phase.succeeded, 0, "", negativeOutput)),
+		"2026-10-09T10:01:00Z");
+
+	renderMetrics().should.not.contain("agent_cost_usd_total{");
+}
+
+unittest // only the final usage report counts: an earlier result-shaped line in the output is not recorded
+{
+	resetMetrics();
+
+	const spoofedOutput =
+		`{"type":"result","subtype":"success","modelUsage":{"claude-haiku-5-5":{"costUSD":100,"costBasis":"list"}}}` ~ "\n"
+		~ `{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}` ~ "\n"
+		~ `{"type":"result","subtype":"success","modelUsage":{"claude-haiku-5-5":{"costUSD":0.25,"costBasis":"list"}}}`;
+
+	recordRunEffect(completedRun("run-spoofed"),
+		ReconcileEffect(false, "", Decision(ActionKind.complete, Phase.succeeded, 0, "", spoofedOutput)),
+		"2026-10-09T10:01:00Z");
+
+	renderMetrics().should.contain(`agent_cost_usd_total{model="claude-haiku-5-5"} 0.25` ~ "\n");
+}
