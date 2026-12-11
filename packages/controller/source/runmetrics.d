@@ -45,7 +45,7 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
 		const duration = secondsBetween(agent.status.startedAt, now);
 		recordRunDuration(cast(string) effect.decision.phase, duration);
-		if (effect.ranPod)
+		if (effect.ranPod && duration > 0 && duration < double.infinity)
 			recordPodCompute(effect.podModel, effect.podCpuCores * duration, effect.podMemoryBytes * duration);
 		if (effect.decision.failureReason.length)
 			recordRunFailure(effect.decision.phase == Phase.failed ? "job_failed" : "output_unavailable");
