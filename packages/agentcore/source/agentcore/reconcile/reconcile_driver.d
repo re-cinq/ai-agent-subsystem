@@ -613,7 +613,7 @@ private JobOutcome observeJob(KubeClient client, string ns, string jobName)
 	try
 		outcome = client.jobOutcome(ns, jobName);
 	catch (NotFound)
-		return JobOutcome(JobState.failed, 0, runRecordUnavailable, "", "", "", "", false, "infrastructure");
+		return JobOutcome(JobState.failed, 0, runRecordUnavailable, "", "", "", false, "infrastructure");
 	if (outcome.state != JobState.running)
 		enrichFromPod(client, ns, jobName, outcome);
 	if (outcome.state == JobState.failed && outcome.failureClass.length == 0)
