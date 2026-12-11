@@ -30,6 +30,7 @@ import agentcore.kube.bundle : bundleRoot, initializerPath, supervisorPath;
 import agentcore.crds.delivery_spec : opensPullRequest;
 import agentcore.delivery.plan : outboxRoot, planFor;
 import agentcore.core.env;
+import agentcore.kube.quantity : parseCpuCores, parseMemoryBytes;
 import agentcore.kube.jobs : jobNameFor, runJobName, safeName;
 import agentcore.core.prompt : renderPrompt;
 import agentcore.crds.api_group : crApiVersion;
@@ -713,6 +714,40 @@ private Json runtimeDefaultSeccomp()
 	Json[string] seccomp;
 	seccomp["type"] = Json("RuntimeDefault");
 	return Json(seccomp);
+}
+
+/// What a run's agent container requests, in cores and bytes.
+struct PodRequests
+{
+	double cpuCores = 0;
+	double memoryBytes = 0;
+}
+
+/// The CPU and memory the agent container of a Station's pod template requests, or the
+/// defaults `wirePodTemplate` gives a container that sets no `resources`; a request the
+/// container's resources omit counts as 0, as Kubernetes would schedule it.
+PodRequests agentPodRequests(Json template_)
+{
+	Json resources = agentResources();
+	if (template_.type == Json.Type.object && ("spec" in template_)
+		&& template_["spec"].type == Json.Type.object && ("containers" in template_["spec"]))
+	{
+		foreach (container; template_["spec"]["containers"].get!(Json[]))
+		{
+			if (isAgentContainer(container) && ("resources" in container))
+				resources = container["resources"];
+		}
+	}
+	PodRequests requests;
+	if (resources.type != Json.Type.object || !("requests" in resources)
+		|| resources["requests"].type != Json.Type.object)
+		return requests;
+	const asked = resources["requests"];
+	if ("cpu" in asked)
+		requests.cpuCores = parseCpuCores(asked["cpu"].to!string);
+	if ("memory" in asked)
+		requests.memoryBytes = parseMemoryBytes(asked["memory"].to!string);
+	return requests;
 }
 
 /// Default requests/limits for the agent container when the Station template sets
@@ -3081,4 +3116,16 @@ unittest
 		~ `{"name":"workspace","mountPath":"/workspace"},{"name":"tmp","mountPath":"/tmp"}]`));
 	job["spec"]["template"]["spec"]["volumes"].should.equal(parseJsonString(
 		`[{"name":"agent","emptyDir":{}},{"name":"workspace","emptyDir":{}},{"name":"tmp","emptyDir":{}}]`));
+}
+
+unittest // the agent container's requests are read from the template; a container with no resources gets the defaults
+{
+	auto explicit = parseJsonString(`{"spec":{"containers":[{"name":"sidecar","resources":{"requests":{"cpu":"4","memory":"8Gi"}}},`
+		~ `{"name":"agent","resources":{"requests":{"cpu":"500m","memory":"1Gi"}}}]}}`);
+	agentPodRequests(explicit).cpuCores.should.be.approximately(0.5, 1e-9);
+	agentPodRequests(explicit).memoryBytes.should.equal(1024.0 ^^ 3);
+
+	auto unset = parseJsonString(`{"spec":{"containers":[{"name":"agent"}]}}`);
+	agentPodRequests(unset).cpuCores.should.be.approximately(0.1, 1e-9);
+	agentPodRequests(unset).memoryBytes.should.equal(256.0 * 1024 * 1024);
 }
