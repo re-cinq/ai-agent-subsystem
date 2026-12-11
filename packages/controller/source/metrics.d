@@ -134,6 +134,46 @@ void recordRunQueued(double waitSeconds) nothrow
 		runQueueBounds, waitSeconds);
 }
 
+/// Add a run's list-price cost in USD for one model. Only a reported cost is
+/// recorded: unknown is not zero, so callers skip a run that reported none.
+void recordAgentCost(string model, double usd) nothrow
+{
+	// A counter never decreases and a non-finite sample would poison its sum.
+	if (!(usd >= 0 && usd < double.infinity))
+		return;
+	// A model name with a line break is not a model name: refuse it rather than
+	// emit text a scraper or reader could take for a second series.
+	foreach (c; model)
+		if (c == '\n' || c == '\r')
+			return;
+	addCounter("agent_cost_usd_total", "Model cost per run at list price in USD, by model.",
+		`model="` ~ escapeLabelValue(model) ~ `"`, usd);
+}
+
+/// Escape a label value per the Prometheus text format: `\`, `"` and newline.
+private string escapeLabelValue(string value) nothrow
+{
+	auto result = appender!string;
+	foreach (c; value)
+	{
+		switch (c)
+		{
+		case '\\':
+			result ~= `\\`;
+			break;
+		case '"':
+			result ~= `\"`;
+			break;
+		case '\n':
+			result ~= `\n`;
+			break;
+		default:
+			result ~= c;
+		}
+	}
+	return result[];
+}
+
 // `format` is not nothrow by type, though formatting an int cannot fail.
 private string exitCodeText(int exitCode) nothrow
 {
@@ -161,12 +201,12 @@ void recordLeadership(bool isLeader) nothrow
 		isLeader ? 1 : 0);
 }
 
-private void addCounter(string name, string help, string labels) nothrow
+private void addCounter(string name, string help, string labels, double amount = 1) nothrow
 {
 	try
 	{
 		declared[name] = Declared(Kind.counter, help);
-		counterValues[seriesKey(name, labels)] += 1;
+		counterValues[seriesKey(name, labels)] += amount;
 	}
 	catch (Exception)
 	{
@@ -384,4 +424,40 @@ unittest
 	text.should.contain(`controller_run_failures_total{kind="job_failed"} 1`);
 	text.should.contain(`controller_run_queue_seconds_bucket{le="4"} 1`);
 	text.should.contain("controller_run_queue_seconds_count 1");
+}
+
+unittest // recordAgentCost accumulates fractional USD per model as a counter
+{
+	resetMetrics();
+
+	recordAgentCost("claude-haiku-5-5", 0.25);
+	recordAgentCost("claude-haiku-5-5", 0.5);
+	recordAgentCost("claude-sonnet-5-5", 0.125);
+
+	const text = renderMetrics();
+
+	text.should.contain("# TYPE agent_cost_usd_total counter");
+	text.should.contain(`agent_cost_usd_total{model="claude-haiku-5-5"} 0.75`);
+	text.should.contain(`agent_cost_usd_total{model="claude-sonnet-5-5"} 0.125`);
+}
+
+unittest // recordAgentCost refuses negative and non-finite costs
+{
+	resetMetrics();
+
+	recordAgentCost("m", -5);
+	recordAgentCost("m", double.nan);
+	recordAgentCost("m", double.infinity);
+
+	renderMetrics().should.not.contain("agent_cost_usd_total{");
+}
+
+unittest // recordAgentCost refuses a model name holding a line break
+{
+	resetMetrics();
+
+	recordAgentCost("evil\"} 1\ninjected_metric{x=\"", 0.25);
+	recordAgentCost("a\rb", 0.25);
+
+	renderMetrics().should.not.contain("agent_cost_usd_total{");
 }
