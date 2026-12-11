@@ -23,7 +23,7 @@ The red bar is CI's to show (`dub`/`dmd` are not installed in this pod): the `bu
 - [x] Capture the pod's `OOMKilled` / `Evicted` kill reason in `HttpKubeClient.podResult` -> `PodResult.killReason` -> `JobOutcome.killReason`.
 - [x] Carry the kill reason (plus `DeadlineExceeded` Job reason / exit `124` as timeout) from `JobOutcome` into `Decision`/`ReconcileEffect`.
 - [ ] Handle `cancelled` runs killed without a usage report (preempted via `Replace` or deleted/SIGTERM-cancelled while running) and add unit coverage for the cancellation path.
-- [ ] Register and increment `agent_runs_killed_without_usage_total{reason=...}` in `packages/controller/source/metrics.d` and `packages/controller/source/runmetrics.d` when a run's pod ends killed without usage.
+- [x] Register and increment `agent_runs_killed_without_usage_total{reason=...}` in `packages/controller/source/metrics.d` and `packages/controller/source/runmetrics.d` when a run's pod ends killed without usage.
 
 ## Out of scope
 
