@@ -7,7 +7,9 @@ version (unittest)
 	import std.conv : to;
 
 	import fluent.asserts;
+	import vibe.http.common : HTTPMethod;
 	import vibe.http.server : HTTPListener, HTTPServerRequest, HTTPServerResponse, HTTPServerSettings, listenHTTP;
+	import vibe.stream.operations : readAllUTF8;
 
 	import agentcore.core.types : Phase;
 	import agentcore.crds.agent : Agent;
@@ -47,12 +49,30 @@ version (unittest)
 		return agent;
 	}
 
-	private HTTPListener startFakeKubeApi(SeededRun[] runs, out string apiBase)
+	private Agent pendingAgent(string name)
+	{
+		Agent agent;
+		agent.metadata.name = name;
+		agent.metadata.namespace = "ai-agents";
+		agent.metadata.uid = "uid-" ~ name;
+		agent.metadata.resourceVersion = "20";
+		agent.metadata.creationTimestamp = "2026-10-16T10:04:00Z";
+		agent.metadata.labels = [
+			labelStation: "stn",
+			labelAgentDefinition: "def",
+		];
+		agent.spec.stationRef = "stn";
+		agent.status.phase = Phase.pending;
+		return agent;
+	}
+
+	private HTTPListener startFakeKubeApi(SeededRun[] runs, out string apiBase, string concurrencyPolicy = "Allow")
 	{
 		auto settings = new HTTPServerSettings;
 		settings.port = 0;
 		settings.bindAddresses = ["127.0.0.1"];
 		auto listener = listenHTTP(settings, (scope HTTPServerRequest req, scope HTTPServerResponse res) {
+			cast(void) req.bodyReader.readAllUTF8();
 			const path = req.requestPath.toString();
 			foreach (run; runs)
 			{
@@ -89,7 +109,8 @@ version (unittest)
 			if (path == "/apis/agents.re-cinq.com/v1beta1/namespaces/ai-agents/stations/stn")
 			{
 				res.writeBody(
-					`{"metadata":{"name":"stn"},"spec":{"agentDefRef":"def","template":{"spec":{"containers":[{"name":"agent"}]}}}}`,
+					`{"metadata":{"name":"stn"},"spec":{"agentDefRef":"def","concurrencyPolicy":"` ~
+					concurrencyPolicy ~ `","template":{"spec":{"containers":[{"name":"agent"}]}}}}`,
 					"application/json");
 				return;
 			}
@@ -99,6 +120,8 @@ version (unittest)
 					"application/json");
 				return;
 			}
+			if (req.method == HTTPMethod.POST)
+				res.statusCode = 201;
 			res.writeBody("{}", "application/json");
 		});
 		apiBase = "http://127.0.0.1:" ~ listener.bindAddresses[0].port.to!string;
@@ -212,4 +235,33 @@ unittest // run pod that wrote its usage report before being killed does not inc
 	reconcileSeeded([withUsage]);
 
 	renderMetrics().should.not.contain("agent_runs_killed_without_usage_total");
+}
+
+unittest // running run preempted under Replace increments agent_runs_killed_without_usage_total{reason="cancelled"} on /metrics
+{
+	resetMetrics();
+
+	string apiBase;
+	auto listener = startFakeKubeApi([], apiBase, "Replace");
+	scope (exit)
+		listener.stopListening();
+
+	ClusterConfig config;
+	config.apiBase = apiBase;
+	config.token = "tok";
+	config.namespace = "ai-agents";
+	auto client = new HttpKubeClient(config);
+
+	auto inFlight = runningAgent("run-in-flight", "agent-job-run-in-flight");
+	auto replacement = pendingAgent("run-replacement");
+	auto cached = [inFlight, replacement];
+	const now = "2026-10-16T10:05:00Z";
+
+	const effect = reconcileAgent(client, "ai-agents", replacement, "img", now, cached);
+	recordRunEffect(replacement, effect, now);
+
+	effect.preemptedAgent.should.equal("run-in-flight");
+	const text = renderMetrics();
+	text.should.contain("# TYPE agent_runs_killed_without_usage_total counter");
+	text.should.contain(`agent_runs_killed_without_usage_total{reason="cancelled"} 1`);
 }
