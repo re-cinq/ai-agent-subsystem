@@ -24,8 +24,8 @@ The red bar is CI's to show (no D toolchain `dub`/`dmd` is installed in this pod
 
 ## Facets
 
-- [ ] Add Pod failure/waiting/eviction/init-container inspection to `PodResult` / `HttpKubeClient.podResult` (tolerating 400 on `/log` when the `agent` container never started).
-- [ ] (partial: missing_ref/preempted→infrastructure, other→agent; label renamed to reason) Classify failed runs into the fixed `reason` values (`infrastructure`, `timeout`, `agent`) in `agentcore`/`controller` (`failMissingRef`, GC'd Job, `OOMKilled`, `ImagePullBackOff`/`ErrImagePull`, `Evicted`, `CreateContainerConfigError`, init failure, `DeadlineExceeded`/`124`/`batchTimeoutFail`, agent failure).
+- [x] Add Pod failure/waiting/eviction/init-container inspection to `PodResult` / `HttpKubeClient.podResult` (tolerating 400 on `/log` when the `agent` container never started).
+- [x] Classify failed runs into the fixed `reason` values (`infrastructure`, `timeout`, `agent`) in `agentcore`/`controller` (`failMissingRef`, GC'd Job, `OOMKilled`, `ImagePullBackOff`/`ErrImagePull`, `Evicted`, `CreateContainerConfigError`, init failure, `DeadlineExceeded`/`124`/`batchTimeoutFail`, agent failure).
 - [x] Emit `reason="..."` on `controller_run_failures_total` in `metrics.d` / `runmetrics.d` only when the controller marks a run failed, and expose it on `/metrics`.
 - [ ] Update existing `metrics.d` and `runmetrics.d` unit tests if label formatting changed and verify `make test build drift itest` passes in CI.
 

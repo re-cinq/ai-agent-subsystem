@@ -30,7 +30,7 @@ import agentcore.kube.jsonbody : batchCleanupAttemptsPatch, addFinalizerPatch, b
 import agentcore.kube.kubeclient : KubeClient, NotFound, PodResult;
 import agentcore.reconcile.prune : agentsToPrune;
 import agentcore.reconcile.reconcile : ActionKind, BatchRun, batchPolled, batchTimedOut, cancelsBatch,
-	agentCliFailed, coherentExitCode, decide, Decision, JobOutcome, JobState;
+	agentCliFailed, classifyFailure, coherentExitCode, decide, Decision, JobOutcome, JobState;
 import agentcore.core.types : Phase;
 import agentcore.vendors.select : agentForModel;
 import agentcore.output.event : EventSource;
@@ -67,6 +67,8 @@ struct ReconcileEffect
 	Decision decision;
 	/// Whether deleting the batch's provider-side objects failed in this reconcile.
 	bool batchCleanupFailed;
+	/// The `reason` class of a failed run (see `classifyFailure`); empty when it did not fail.
+	string failureClass;
 }
 
 /**
@@ -129,13 +131,15 @@ ReconcileEffect reconcileAgent(KubeClient client, string ns, Agent agent, string
 
 	const fallbackAvailable = modelFallbackAvailable(client, ns, agent, outcome, run);
 
-	return run.apply(decide(phase, refsResolved, observesJob, outcome, atCapacity,
+	auto effect = run.apply(decide(phase, refsResolved, observesJob, outcome, atCapacity,
 		run.station.spec.concurrencyPolicy,
 		runViolation(agent, run.definition.spec, run.station.spec.template_, batchConfig.providers !is null,
 			realtimeConfig.enabled),
 		BatchRun(run.definition.spec.execution == Execution.batch, agent.status.batchId,
 			agent.status.batchFallback, awaitingFallbackJob),
 		fallbackAvailable));
+	effect.failureClass = outcome.failureClass;
+	return effect;
 }
 
 /// Whether a failed run may restart on a fallback model: its agent CLI failed, it is not
@@ -609,9 +613,11 @@ private JobOutcome observeJob(KubeClient client, string ns, string jobName)
 	try
 		outcome = client.jobOutcome(ns, jobName);
 	catch (NotFound)
-		return JobOutcome(JobState.failed, 0, runRecordUnavailable, "");
+		return JobOutcome(JobState.failed, 0, runRecordUnavailable, "", "", "", "", false, "infrastructure");
 	if (outcome.state != JobState.running)
 		enrichFromPod(client, ns, jobName, outcome);
+	if (outcome.state == JobState.failed && outcome.failureClass.length == 0)
+		outcome.failureClass = classifyFailure(outcome.reason, outcome.exitCode, false);
 	return outcome;
 }
 
@@ -631,6 +637,8 @@ private void enrichFromPod(KubeClient client, string ns, string jobName, ref Job
 		const pod = client.podResult(ns, podName);
 		outcome.agentFailed = outcome.state == JobState.failed && agentCliFailed(pod.exitCode, outcome.reason);
 		outcome.exitCode = coherentExitCode(outcome.state, pod.exitCode);
+		if (outcome.state == JobState.failed)
+			outcome.failureClass = classifyFailure(outcome.reason, pod.exitCode, pod.infrastructureFailure);
 		outcome.output = pod.log;
 		outcome.sessionId = lastSessionId(pod.log);
 		recordDelivery(outcome, pod.courierLog);

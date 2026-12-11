@@ -45,7 +45,7 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
 		recordRunDuration(cast(string) effect.decision.phase, secondsBetween(agent.status.startedAt, now));
 		if (effect.decision.failureReason.length)
-			recordRunFailure("agent");
+			recordRunFailure(effect.failureClass.length ? effect.failureClass : "agent");
 		break;
 	}
 }

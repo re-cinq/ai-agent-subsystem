@@ -29,6 +29,7 @@ struct PodResult
 	int exitCode;
 	string log;
 	string courierLog;
+	bool infrastructureFailure; /// the pod failed for lack of a precondition: OOM, eviction, image pull, credentials, init
 }
 
 /// The Kubernetes operations the reconcile driver needs, behind an interface so
