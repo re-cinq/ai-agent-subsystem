@@ -3129,3 +3129,18 @@ unittest // the agent container's requests are read from the template; a contain
 	agentPodRequests(unset).cpuCores.should.be.approximately(0.1, 1e-9);
 	agentPodRequests(unset).memoryBytes.should.equal(256.0 * 1024 * 1024);
 }
+
+unittest // a Station template edited into a malformed shape after its run started never throws out of a terminal reconcile
+{
+	import std.exception : assertNotThrown;
+	import std.math : isFinite;
+
+	foreach (raw; [`{"spec":{"containers":{"name":"agent"}}}`, `{"spec":{"containers":"agent"}}`,
+		`{"spec":{"containers":[{"name":"agent","resources":{"requests":"lots"}}]}}`, `{"spec":"none"}`, `[]`])
+	{
+		PodRequests requests;
+		assertNotThrown(requests = agentPodRequests(parseJsonString(raw)), raw);
+		(requests.cpuCores.isFinite && requests.cpuCores >= 0).should.equal(true);
+		(requests.memoryBytes.isFinite && requests.memoryBytes >= 0).should.equal(true);
+	}
+}
