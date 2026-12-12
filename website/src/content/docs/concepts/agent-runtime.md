@@ -312,7 +312,9 @@ the same Agent with `modelFallback` in place of `model`. The Agent stays `Runnin
 `status.modelFallback` becomes `true`.
 
 The agent CLI failed when the `agent` container ended with an exit code from 1 to 127 other than
-124. These failures do not start the second run:
+124. Some CLIs exit with a higher code of their own: gemini-cli exits with the HTTP status of the
+refused model call, so a `429` ends as 173 and a `503` as 247. The supervisor reports such an exit
+as 1, so it counts as the CLI failing too. These failures do not start the second run:
 
 | The run failed because | What the controller sees |
 | --- | --- |

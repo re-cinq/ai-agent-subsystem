@@ -511,12 +511,24 @@ private bool waitOutcome(Duration limit, ref bool processExited, ref bool termin
 }
 
 /// The exit code to report. A process that exited on its own (or within its grace
-/// window) carries its real code. A process we had to SIGTERM/SIGKILL exits with the
+/// window) carries its own code. A process we had to SIGTERM/SIGKILL exits with the
 /// signal's code, which says nothing about the work — so the agent's own terminal-event
 /// verdict (`runOk`) is authoritative there instead.
 int reportedExitCode(bool exitedOnOwn, int processCode, bool runOk) @safe pure nothrow
 {
-	return exitedOnOwn ? processCode : (runOk ? 0 : 1);
+	if (!exitedOnOwn)
+		return runOk ? 0 : 1;
+
+	return readsAsSignal(processCode) ? 1 : processCode;
+}
+
+/// Whether the agent chose an exit code that whoever reads the pod would take for a signal.
+/// gemini-cli exits with the HTTP status of a refused model call, so 429 ends as 173 and 503
+/// as 247, the same code a SIGKILL leaves. Here the two still differ: a signal is a negative
+/// wait status, or 128+1 to 128+15 from a shell, and no HTTP error ends on those.
+private bool readsAsSignal(int processCode) @safe pure nothrow
+{
+	return processCode == 128 || processCode > 128 + SIGTERM;
 }
 
 /// Poll a shared `flag` up to `limit`, yielding between checks; true if it became set
@@ -618,6 +630,30 @@ version (unittest) import fluent.asserts;
 	// event's verdict wins — 0 when the run succeeded, 1 when it failed.
 	reportedExitCode(false, 137, true).should.equal(0);
 	reportedExitCode(false, 137, false).should.equal(1);
+}
+
+unittest
+{
+	import std.algorithm.iteration : map;
+
+	// Exits 144, 173, 244 and 247 of the agent's own (gemini-cli's HTTP 400, 429, 500 and 503) are reported as 1.
+	[144, 173, 244, 247].map!(code => reportedExitCode(true, code, false)).should.equal([1, 1, 1, 1]);
+}
+
+unittest
+{
+	import std.algorithm.iteration : map;
+
+	// Exits 130, 137 and 143, a shell's word for a signal, and the wait statuses -9 and -15 are reported unchanged.
+	[130, 137, 143, -9, -15].map!(code => reportedExitCode(true, code, false)).should.equal([130, 137, 143, -9, -15]);
+}
+
+unittest
+{
+	import std.algorithm.iteration : map;
+
+	// Exits 127 and 128 sit on the two sides of the rule: 127 is reported unchanged, 128 as 1.
+	[127, 128].map!(code => reportedExitCode(true, code, false)).should.equal([127, 1]);
 }
 
 unittest
