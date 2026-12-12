@@ -184,6 +184,7 @@ int main(string[] args)
 	streaming();
 	lifecycleEvents();
 	exitPassthrough();
+	httpStatusExit();
 	eventIds();
 	fileSink();
 	httpSink();
@@ -256,6 +257,15 @@ private void exitPassthrough()
 	check("exit 7", r.code == 7);
 	check("non-zero exit raises a failed lifecycle event with the code",
 		emitted(r.lines, `"status":"failed"`) && emitted(r.lines, `"exitCode":7`));
+}
+
+/// gemini-cli exits with the HTTP status of the model API's refusal, 429 as 173.
+private void httpStatusExit()
+{
+	writeln("an exit above 127 that no signal explains is the agent failing");
+	auto r = run(["MOCK_LINES": "1", "MOCK_EXIT": "173"]);
+	check("exit 1", r.code == 1);
+	check("the failed lifecycle event carries exit 1", emitted(r.lines, `"status":"failed"`) && emitted(r.lines, `"exitCode":1`) && !emitted(r.lines, `"exitCode":173`));
 }
 
 private void eventIds()
