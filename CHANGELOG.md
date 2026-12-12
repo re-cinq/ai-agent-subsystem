@@ -6,6 +6,8 @@ the npm package versions.
 
 ## Unreleased
 
+## v0.21.9
+
 ### Fixed
 
 - **A Gemini run whose model API refuses the call now restarts on its fallback model.** gemini-cli exits with the HTTP status of the refused call, which a process exit cuts to one byte: `400` ends as 144, `429` as 173, `503` as 247. The controller takes every code from 128 up for a signal, so `modelFallback` never started for a rate limit, spent quota or an outage at Google. The supervisor, which can tell a signal from an exit, now reports an exit above 127 that no signal explains as `1`, in the container's exit code and in the `agent`/`failed` event. Codes 129 to 143 (a shell's word for a signal) and a killed process are reported as before.
