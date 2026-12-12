@@ -244,7 +244,7 @@ The controller image `install.yaml` pins is signed in CI with [cosign](https://d
 (keyless, via the GitHub OIDC token). Confirm the signature before trusting a release:
 
 ```sh
-cosign verify ghcr.io/re-cinq/ai-agent-controller@sha256:62679f9b97560ca2c4e66a2e9e5e7f4296102d97e9b68a4c2575632857dba11c \
+cosign verify ghcr.io/re-cinq/ai-agent-controller@sha256:d0708c8e7b580e8648e7c2dc0ff9c040c2994eddb249bc26437d77c588b8843f \
   --certificate-identity-regexp '^https://github.com/re-cinq/ai-agent-subsystem/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
