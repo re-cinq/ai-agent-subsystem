@@ -6,15 +6,15 @@ import agentcore.core.types : Phase;
 import agentcore.crds.agent : Agent;
 import agentcore.reconcile.reconcile : ActionKind;
 import agentcore.reconcile.reconcile_driver : ReconcileEffect;
-import metrics : recordBatchCleanupFailure, recordRunCompleted, recordRunDuration, recordRunFailure, recordRunQueued;
+import metrics : recordBatchCleanupFailure, recordRunCompleted, recordRunDuration, recordRunFailure, recordRunKilledWithoutUsage, recordRunQueued;
 
 /// Turn what one reconcile decided into the run metrics: a start records how long
 /// the Agent waited since its creation; a terminal transition records the run's
 /// phase and exit code, its duration since `startedAt` when it ran at all, and the
 /// kind of reason it ended with, if any. A run preempted under the Replace policy is
 /// deleted at Running and gets no terminal status, so its only trace is the failure
-/// kind recorded here. `now` is the RFC3339 timestamp the status patch carried, so
-/// the metric and the status agree to the second.
+/// kind and cancellation recorded here. `now` is the RFC3339 timestamp the status
+/// patch carried, so the metric and the status agree to the second.
 void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now) nothrow
 {
 	if (effect.batchCleanupFailed)
@@ -35,6 +35,7 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 	case ActionKind.replaceWithBatch:
 		recordRunQueued(secondsBetween(agent.metadata.creationTimestamp, now));
 		recordRunFailure("preempted");
+		recordRunKilledWithoutUsage("cancelled");
 		break;
 	case ActionKind.failMissingRef:
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
@@ -46,6 +47,8 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 		recordRunDuration(cast(string) effect.decision.phase, secondsBetween(agent.status.startedAt, now));
 		if (effect.decision.failureReason.length)
 			recordRunFailure(effect.decision.phase == Phase.failed ? "job_failed" : "output_unavailable");
+		if (effect.decision.killedWithoutUsage.length)
+			recordRunKilledWithoutUsage(effect.decision.killedWithoutUsage);
 		break;
 	}
 }
@@ -101,7 +104,8 @@ unittest
 unittest
 {
 	// A missing reference never ran: counted as completed, no duration observed. A
-	// preemption leaves no terminal status: counted only as a failure kind.
+	// preemption leaves no terminal status: counted as a failure kind and cancelled
+	// without usage.
 	resetMetrics();
 	Agent agent;
 	agent.metadata.creationTimestamp = "2026-10-09T10:00:00Z";
@@ -117,6 +121,7 @@ unittest
 	text.should.not.contain("controller_run_duration_seconds_count");
 	text.should.contain(`controller_run_failures_total{kind="missing_ref"} 1`);
 	text.should.contain(`controller_run_failures_total{kind="preempted"} 1`);
+	text.should.contain(`agent_runs_killed_without_usage_total{reason="cancelled"} 1`);
 	text.should.contain("controller_run_queue_seconds_count 1");
 }
 
@@ -142,4 +147,21 @@ unittest // a model fallback start leaves the queue wait metric unchanged, since
 		"2026-10-09T10:05:00Z");
 
 	renderMetrics().should.equal(before);
+}
+
+unittest // a run that ended killed without usage counts agent_runs_killed_without_usage_total by reason
+{
+	resetMetrics();
+	Agent agent;
+	auto decision = Decision(ActionKind.complete, Phase.failed, 137, "oom");
+	decision.killedWithoutUsage = "oom";
+
+	recordRunEffect(agent, ReconcileEffect(false, "", decision), "2026-10-09T10:00:00Z");
+	recordRunEffect(agent, ReconcileEffect(true, "old-batch", Decision(ActionKind.replaceWithBatch, Phase.running)),
+		"2026-10-09T10:00:01Z");
+
+	const text = renderMetrics();
+	text.should.contain("# TYPE agent_runs_killed_without_usage_total counter");
+	text.should.contain(`agent_runs_killed_without_usage_total{reason="oom"} 1`);
+	text.should.contain(`agent_runs_killed_without_usage_total{reason="cancelled"} 1`);
 }
