@@ -110,14 +110,15 @@ void recordRunDuration(string phase, double durationSeconds) nothrow
 		`phase="` ~ phase ~ `"`, runDurationBounds, durationSeconds);
 }
 
-/// Count a run that ended with a reason, by its kind: a missing reference, a failed
-/// Job, a success whose output could not be recovered, or a preemption under the
-/// Replace policy (the one ending with no terminal status of its own). The reason
-/// text itself stays in the Agent's status; as a label it would be one series per message.
-void recordRunFailure(string kind) nothrow
+/// Count a run that ended with a failure, by `kind` (a missing reference, a failed Job, a
+/// success whose output could not be recovered, or a preemption under the Replace policy)
+/// and by `reason` class: `infrastructure` for a missing precondition (image pull, OOM,
+/// eviction, credentials, a missing reference), `timeout`, or `agent`. The reason text
+/// itself stays in the Agent's status; as a label it would be one series per message.
+void recordRunFailure(string kind, string reason) nothrow
 {
-	addCounter("controller_run_failures_total", "Runs that ended with a failure reason, by kind.",
-		`kind="` ~ kind ~ `"`);
+	addCounter("controller_run_failures_total", "Runs that ended with a failure, by kind and reason class.",
+		`kind="` ~ kind ~ `",reason="` ~ reason ~ `"`);
 }
 
 /// Count a run whose pod ended without a usage report, by why it was killed
@@ -399,7 +400,7 @@ unittest
 	recordRunDuration("Succeeded", 500);
 	recordRunCompleted("Failed", 137);
 	recordRunDuration("Failed", 30);
-	recordRunFailure("job_failed");
+	recordRunFailure("job_failed", "agent");
 	recordRunQueued(3);
 
 	const text = renderMetrics();
@@ -412,7 +413,7 @@ unittest
 	text.should.contain(`controller_run_duration_seconds_bucket{phase="Succeeded",le="+Inf"} 2`);
 	text.should.contain(`controller_run_duration_seconds_sum{phase="Succeeded"} 590`);
 	text.should.contain(`controller_run_duration_seconds_count{phase="Succeeded"} 2`);
-	text.should.contain(`controller_run_failures_total{kind="job_failed"} 1`);
+	text.should.contain(`controller_run_failures_total{kind="job_failed",reason="agent"} 1`);
 	text.should.contain(`controller_run_queue_seconds_bucket{le="4"} 1`);
 	text.should.contain("controller_run_queue_seconds_count 1");
 }
