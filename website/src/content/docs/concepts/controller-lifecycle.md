@@ -202,6 +202,9 @@ status and appears only as `kind="preempted"`.
 usage report, per model and `direction` (`in`, `out`, `cache_read`, `cache_write`); it reads Claude's
 `modelUsage` and Gemini's `stats.models`, so Codex runs, whose report names no model, are not counted,
 and `reasoning` is `none` until a run can set a reasoning level.
+`agent_pod_cpu_seconds_total{model}` and `agent_pod_memory_byte_seconds_total{model}` add, when a run's
+pod ends, the CPU cores and memory bytes its `agent` container requested times the run's duration; a
+recording rule that multiplies them by a cluster rate prices a run's compute.
 `agent_runs_killed_without_usage_total{reason}` counts the runs whose cost shows nowhere: a failed run
 whose output holds no usage report, by why its pod ended (`oom`, `evicted`, `timeout`), and a run
 preempted under the Replace policy (`cancelled`).

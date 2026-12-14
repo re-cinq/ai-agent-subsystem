@@ -8,6 +8,8 @@ the npm package versions.
 
 ### Added
 
+- **`/metrics` counts the compute each run's pod requested.** `agent_pod_cpu_seconds_total{model}` and `agent_pod_memory_byte_seconds_total{model}` add the `agent` container's CPU and memory requests times the run's duration when its pod ends, so a recording rule can price a run's compute. A Station template that sets no `resources` counts the defaults the controller gives it. (#401)
+
 - **`/metrics` tells an infrastructure failure from a story failure.** `controller_run_failures_total` gains a `reason` label next to its `kind`: `infrastructure` when a precondition failed (image pull, OOM kill, eviction, a missing Secret or reference, a failed init container, a preemption), `timeout` when a Job, supervisor or batch deadline passed, and `agent` otherwise. Queries on `kind` keep working. (#400)
 
 - **`/metrics` counts the runs killed before they reported usage.** `agent_runs_killed_without_usage_total{reason}` counts a failed run whose output holds no usage report, by why its pod ended: `oom`, `evicted` or `timeout`, plus `cancelled` for a run preempted under the Replace policy. Their model cost shows nowhere else. (#399)
