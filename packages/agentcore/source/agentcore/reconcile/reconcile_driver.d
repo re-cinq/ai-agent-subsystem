@@ -19,6 +19,7 @@ import agentcore.kube.outputcap : capOutput;
 import agentcore.output.session : lastSessionId;
 import agentcore.delivery.outbox : DeliveryStatus, lastDelivery;
 import agentcore.delivery.plan : deliveryViolation;
+import std.algorithm.searching : startsWith;
 import std.array : join;
 import agentcore.core.prompt : renderPrompt;
 import agentcore.core.vendor : vendorOf;
@@ -633,6 +634,8 @@ private void enrichFromPod(KubeClient client, string ns, string jobName, ref Job
 		outcome.exitCode = coherentExitCode(outcome.state, pod.exitCode);
 		outcome.output = pod.log;
 		outcome.sessionId = lastSessionId(pod.log);
+		if (outcome.state == JobState.failed && pod.terminationNote.length && !outcome.reason.startsWith("DeadlineExceeded"))
+			outcome.reason = outcome.reason.length ? pod.terminationNote ~ "; " ~ outcome.reason : pod.terminationNote;
 		recordDelivery(outcome, pod.courierLog);
 	}
 	catch (Exception)
@@ -2682,4 +2685,28 @@ unittest // a realtime run's Job carries the token derived from the Agent's uid 
 
 	client.createdJobs.should.equal([buildJob(agent, client.station, client.definition, "img",
 		runToken("key", "uid-rt"))]);
+}
+
+unittest // a pod's termination note goes ahead of the Job's reason; a deadline keeps its own
+{
+	string[] reasons;
+	foreach (jobReason; ["BackoffLimitExceeded", "DeadlineExceeded: Job was active longer than specified deadline"])
+	{
+		auto client = new FakeKubeClient;
+		client.outcome = JobOutcome(JobState.failed, 1, jobReason, "");
+		client.podNameValue = "agent-job-run-n-xyz";
+		client.podResultValue = PodResult(137, "", "", "OOMKilled (memory limit 2Gi)");
+		client.station.metadata.name = "stn";
+
+		Agent agent;
+		agent.metadata.name = "run-n";
+		agent.spec.stationRef = "stn";
+		agent.status.phase = Phase.running;
+		agent.status.jobName = "agent-job-run-n";
+
+		reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T12:00:00Z", null);
+		reasons ~= client.statusPatches[0]["status"]["failureReason"].get!string;
+	}
+	reasons[0].should.equal("OOMKilled (memory limit 2Gi); BackoffLimitExceeded");
+	reasons[1].should.equal("DeadlineExceeded: Job was active longer than specified deadline");
 }

@@ -20,9 +20,9 @@
 
 ## Facets
 
-- [ ] Extract `agent` container `state.terminated.reason` and `spec.containers[name="agent"].resources.limits.memory` plus pod `status.reason` and `status.message` in `HttpKubeClient.podResult` (`packages/controller/source/httpkube.d`) onto `PodResult` (`packages/agentcore/source/agentcore/kube/kubeclient.d`).
-- [ ] Format pod-level termination context (`OOMKilled (memory limit <limit>)` or `Evicted: <message>`) ahead of the Job's `BackoffLimitExceeded` reason in `enrichFromPod` (`packages/agentcore/source/agentcore/reconcile/reconcile_driver.d`), leaving `DeadlineExceeded` and GC'd pods unchanged.
-- [ ] Keep `agentCliFailed` unchanged so exit 137 and `DeadlineExceeded` remain non-CLI failures (already pinned in `packages/agentcore/source/agentcore/reconcile/reconcile.d`).
+- [x] Extract `agent` container `state.terminated.reason` and `spec.containers[name="agent"].resources.limits.memory` plus pod `status.reason` and `status.message` in `HttpKubeClient.podResult` (`packages/controller/source/httpkube.d`) onto `PodResult` (`packages/agentcore/source/agentcore/kube/kubeclient.d`).
+- [x] Format pod-level termination context (`OOMKilled (memory limit <limit>)` or `Evicted: <message>`) ahead of the Job's `BackoffLimitExceeded` reason in `enrichFromPod` (`packages/agentcore/source/agentcore/reconcile/reconcile_driver.d`), leaving `DeadlineExceeded` and GC'd pods unchanged.
+- [x] Keep `agentCliFailed` unchanged so exit 137 and `DeadlineExceeded` remain non-CLI failures (already pinned in `packages/agentcore/source/agentcore/reconcile/reconcile.d`).
 
 ## Out of scope
 

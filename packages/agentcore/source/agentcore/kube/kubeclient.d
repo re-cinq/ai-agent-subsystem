@@ -29,6 +29,9 @@ struct PodResult
 	int exitCode;
 	string log;
 	string courierLog;
+	/// Why the pod ended, when the pod itself says: `OOMKilled (memory limit 2Gi)` or
+	/// `Evicted: <message>`. Empty when the pod gives no such reason.
+	string terminationNote;
 }
 
 /// The Kubernetes operations the reconcile driver needs, behind an interface so
