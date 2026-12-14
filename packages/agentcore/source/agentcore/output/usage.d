@@ -26,6 +26,12 @@ Json[] usageReports(string output)
 	return output.splitter('\n').map!eventOf.filter!isUsageReport.array;
 }
 
+/// True when a run's output holds a usage report.
+bool hasUsageReport(string output)
+{
+	return usageReports(output).length > 0;
+}
+
 /// Tokens per model from the Claude (`modelUsage`) and Gemini (`stats.models`) usage
 /// reports in `output`. Codex names no model in its report, so it gives none.
 ModelTokens[] tokensByModel(string output)
