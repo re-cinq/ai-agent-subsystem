@@ -192,6 +192,13 @@ terminal patch; `controller_run_queue_seconds` is a histogram of the wait from a
 `creationTimestamp` to its Job, which is how long it sat behind a Station's concurrency limit; and
 `controller_run_failures_total{kind}` counts the runs that ended with a reason, by kind
 (`missing_ref`, `job_failed`, `output_unavailable`, `preempted`) rather than by message, so the series stay few. A run failed for a missing reference is counted and not timed, since it never ran; a run preempted under the Replace policy has no terminal status and appears only under `preempted`.
+`agent_tokens_total{model,reasoning,direction}` adds up the tokens in each finished run's final
+usage report, per model and `direction` (`in`, `out`, `cache_read`, `cache_write`); it reads Claude's
+`modelUsage` and Gemini's `stats.models`, so Codex runs, whose report names no model, are not counted,
+and `reasoning` is `none` until a run can set a reasoning level.
+`agent_runs_killed_without_usage_total{reason}` counts the runs whose cost shows nowhere: a failed run
+whose output holds no usage report, by why its pod ended (`oom`, `evicted`, `timeout`), and a run
+preempted under the Replace policy (`cancelled`).
 `controller_batch_cleanup_failures_total` counts failed attempts to delete a batch run's provider-side
 objects (see [batch runs](#batch-runs)); a steady rise means batches are being left at the provider.
 Every number is the leader's own process state: a restart starts them from zero, which Prometheus

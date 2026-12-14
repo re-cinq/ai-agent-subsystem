@@ -4,9 +4,11 @@ import std.datetime.systime : SysTime;
 
 import agentcore.core.types : Phase;
 import agentcore.crds.agent : Agent;
+import agentcore.output.usage : tokensByModel;
 import agentcore.reconcile.reconcile : ActionKind;
 import agentcore.reconcile.reconcile_driver : ReconcileEffect;
-import metrics : recordBatchCleanupFailure, recordRunCompleted, recordRunDuration, recordRunFailure, recordRunKilledWithoutUsage, recordRunQueued;
+import metrics : recordAgentTokens, recordBatchCleanupFailure, recordRunCompleted, recordRunDuration, recordRunFailure,
+	recordRunKilledWithoutUsage, recordRunQueued;
 
 /// Turn what one reconcile decided into the run metrics: a start records how long
 /// the Agent waited since its creation; a terminal transition records the run's
@@ -43,6 +45,8 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 		break;
 	case ActionKind.complete:
 	case ActionKind.batchTimeoutFail:
+		if (effect.decision.kind == ActionKind.complete)
+			recordTokenUsage(effect.decision.output);
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
 		recordRunDuration(cast(string) effect.decision.phase, secondsBetween(agent.status.startedAt, now));
 		if (effect.decision.failureReason.length)
@@ -50,6 +54,27 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 		if (effect.decision.killedWithoutUsage.length)
 			recordRunKilledWithoutUsage(effect.decision.killedWithoutUsage);
 		break;
+	}
+}
+
+/// Reasoning level label: no CRD sets a reasoning level and no CLI report carries one.
+private enum noReasoning = "none";
+
+/// Count the tokens of each model in the CLI's final usage report in `output`.
+void recordTokenUsage(string output) nothrow
+{
+	try
+	{
+		foreach (tokens; tokensByModel(output))
+		{
+			recordAgentTokens(tokens.model, noReasoning, "in", tokens.input);
+			recordAgentTokens(tokens.model, noReasoning, "out", tokens.output);
+			recordAgentTokens(tokens.model, noReasoning, "cache_read", tokens.cacheRead);
+			recordAgentTokens(tokens.model, noReasoning, "cache_write", tokens.cacheWrite);
+		}
+	}
+	catch (Exception)
+	{
 	}
 }
 
