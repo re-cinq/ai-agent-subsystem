@@ -6,6 +6,16 @@ the npm package versions.
 
 ## Unreleased
 
+### Changed
+
+- **A failed Agent says when its pod ran out of memory or was evicted.** `status.failureReason` now leads with what the pod itself reports: `OOMKilled (memory limit 2Gi); BackoffLimitExceeded` when the `agent` container was OOM-killed, or `Evicted: <the pod's message>; BackoffLimitExceeded` when the node evicted the pod. A Job past its deadline, and a pod already garbage-collected, keep today's text, and neither starts a fallback model. (#435)
+
+## v0.21.9
+
+### Fixed
+
+- **A Gemini run whose model API refuses the call now restarts on its fallback model.** gemini-cli exits with the HTTP status of the refused call, which a process exit cuts to one byte: `400` ends as 144, `429` as 173, `503` as 247. The controller takes every code from 128 up for a signal, so `modelFallback` never started for a rate limit, spent quota or an outage at Google. The supervisor, which can tell a signal from an exit, now reports an exit above 127 that no signal explains as `1`, in the container's exit code and in the `agent`/`failed` event. Codes 129 to 143 (a shell's word for a signal) and a killed process are reported as before.
+
 ## v0.21.8
 
 ### Added
