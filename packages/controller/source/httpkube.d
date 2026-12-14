@@ -1,6 +1,7 @@
 module httpkube;
 
 import core.time : Duration, MonoTime, seconds;
+import std.algorithm.iteration : filter;
 import std.algorithm.searching : canFind;
 import std.conv : to;
 import std.exception : enforce;
@@ -279,7 +280,8 @@ final class HttpKubeClient : KubeClient, LeaseClient, AgentInformerClient, Model
 			config.maxOutputBytes);
 		const courierLog = hasContainer(pod, courierContainerName)
 			? getText(podLogUrl(ns, podName, courierContainerName), "courier logs for " ~ podName) : "";
-		return PodResult(agentExitCode(pod), log, courierLog, terminationNote(pod), podInfrastructureFailure(pod));
+		const end = podEnd(pod);
+		return PodResult(agentExitCode(pod), log, courierLog, end.note, end.killReason, podInfrastructureFailure(pod));
 	}
 
 	override string secretValue(string ns, string name, string key)
@@ -482,57 +484,6 @@ final class HttpKubeClient : KubeClient, LeaseClient, AgentInformerClient, Model
 		return 0;
 	}
 
-	/// Why the pod ended, from the pod object: an `Evicted` pod's reason and message, or an
-	/// `agent` container killed as `OOMKilled` with its memory limit. Empty otherwise.
-	private string terminationNote(Json pod)
-	{
-		if (pod.type != Json.Type.object)
-			return "";
-		const podStatus = child(pod, "status");
-		if (podStatus.type == Json.Type.object && jsonString(podStatus, "reason") == "Evicted")
-			return "Evicted: " ~ jsonString(podStatus, "message");
-		if (podStatus.type != Json.Type.object || child(podStatus, "containerStatuses").type != Json.Type.array)
-			return "";
-		foreach (container; child(podStatus, "containerStatuses").get!(Json[]))
-		{
-			if (container.type != Json.Type.object || jsonString(container, "name") != agentContainerName)
-				continue;
-			const terminated = child(child(container, "state"), "terminated");
-			if (jsonString(terminated, "reason") != "OOMKilled")
-				continue;
-			const limit = agentMemoryLimit(pod);
-			return limit.length ? "OOMKilled (memory limit " ~ limit ~ ")" : "OOMKilled";
-		}
-		return "";
-	}
-
-	private string agentMemoryLimit(Json pod)
-	{
-		const containers = child(child(pod, "spec"), "containers");
-		if (containers.type != Json.Type.array)
-			return "";
-		foreach (container; containers.get!(Json[]))
-			if (container.type == Json.Type.object && jsonString(container, "name") == agentContainerName)
-				return jsonString(child(child(container, "resources"), "limits"), "memory");
-		return "";
-	}
-
-	private static Json child(Json object, string key)
-	{
-		if (object.type != Json.Type.object)
-			return Json.undefined;
-		auto value = key in object;
-		return value is null ? Json.undefined : *value;
-	}
-
-	private static string jsonString(Json object, string key)
-	{
-		if (object.type != Json.Type.object)
-			return "";
-		const value = child(object, key);
-		return value.type == Json.Type.string ? value.get!string : "";
-	}
-
 	private int send(HTTPMethod method, string url, Json body, string contentType, int[] okCodes)
 	{
 		int status;
@@ -645,18 +596,9 @@ LeaseRecord parseLeaseRecord(Json lease)
 private immutable infrastructureWaitingReasons = ["ImagePullBackOff", "ErrImagePull", "InvalidImageName",
 	"CreateContainerConfigError", "CreateContainerError"];
 
-/// `object[key]` when `object` is a JSON object holding `key`, else `Json.undefined`.
-private Json member(Json object, string key)
-{
-	if (object.type != Json.Type.object)
-		return Json.undefined;
-	auto found = key in object;
-	return found is null ? Json.undefined : *found;
-}
-
 private Json[] listAt(Json object, string key)
 {
-	auto list = member(object, key);
+	auto list = child(object, key);
 	return list.type == Json.Type.array ? list.get!(Json[]) : null;
 }
 
@@ -665,26 +607,18 @@ private Json[] listAt(Json object, string key)
 /// missing Secret, or an init container that failed before the agent started.
 private bool podInfrastructureFailure(Json pod)
 {
-	auto status = "status" in pod;
-	if (status is null || status.type != Json.Type.object)
-		return false;
-	if (member(*status, "reason").opt!string("") == "Evicted")
+	auto podStatus = child(pod, "status");
+	if (jsonString(podStatus, "reason") == "Evicted")
 		return true;
-	foreach (container; listAt(*status, "containerStatuses") ~ listAt(*status, "initContainerStatuses"))
+	foreach (container; listAt(podStatus, "containerStatuses") ~ listAt(podStatus, "initContainerStatuses"))
 	{
-		auto state = member(container, "state");
-		if (infrastructureWaitingReasons.canFind(member(member(state, "waiting"), "reason").opt!string("")))
-			return true;
-		if (member(member(state, "terminated"), "reason").opt!string("") == "OOMKilled")
+		auto state = child(container, "state");
+		if (infrastructureWaitingReasons.canFind(jsonString(child(state, "waiting"), "reason"))
+			|| jsonString(child(state, "terminated"), "reason") == "OOMKilled")
 			return true;
 	}
-	foreach (container; listAt(*status, "initContainerStatuses"))
-	{
-		auto terminated = member(member(container, "state"), "terminated");
-		if (terminated.type == Json.Type.object && member(terminated, "exitCode").opt!long(0) != 0)
-			return true;
-	}
-	return false;
+	return listAt(podStatus, "initContainerStatuses")
+		.canFind!(container => child(child(child(container, "state"), "terminated"), "exitCode").opt!long(0) != 0);
 }
 
 unittest // an evicted, OOM-killed, unpullable or init-failed pod is infrastructure; an agent exit is not
@@ -730,6 +664,68 @@ unittest // a pod declaring a courier has one and a pod without it, or without a
 
 	[hasContainer(courier, "courier"), hasContainer(plain, "courier"), hasContainer(Json.emptyObject, "courier")]
 		.should.equal([true, false, false]);
+}
+
+/// How the kubelet ended a pod, when the pod says so.
+private struct PodEnd
+{
+	string killReason; /// `oom` or `evicted`: the `reason` label of `agent_runs_killed_without_usage_total`
+	string note; /// what leads the Agent's failureReason: `OOMKilled (memory limit 2Gi)` or `Evicted: <message>`
+}
+
+/// An `Evicted` pod with its message, or an `agent` container killed as `OOMKilled` with
+/// its memory limit; empty when the pod gives neither.
+private PodEnd podEnd(Json pod)
+{
+	auto podStatus = child(pod, "status");
+	if (jsonString(podStatus, "reason") == "Evicted")
+		return PodEnd("evicted", "Evicted: " ~ jsonString(podStatus, "message"));
+	auto containers = child(podStatus, "containerStatuses");
+	if (containers.type != Json.Type.array)
+		return PodEnd.init;
+	foreach (container; containers.get!(Json[]).filter!(container => jsonString(container, "name") == agentContainerName))
+	{
+		if (jsonString(child(child(container, "state"), "terminated"), "reason") != "OOMKilled")
+			continue;
+		const limit = agentMemoryLimit(pod);
+		return PodEnd("oom", limit.length ? "OOMKilled (memory limit " ~ limit ~ ")" : "OOMKilled");
+	}
+	return PodEnd.init;
+}
+
+private string agentMemoryLimit(Json pod)
+{
+	auto containers = child(child(pod, "spec"), "containers");
+	if (containers.type != Json.Type.array)
+		return "";
+	foreach (container; containers.get!(Json[]).filter!(container => jsonString(container, "name") == agentContainerName))
+		return jsonString(child(child(container, "resources"), "limits"), "memory");
+	return "";
+}
+
+private Json child(Json object, string key)
+{
+	if (object.type != Json.Type.object)
+		return Json.undefined;
+	auto value = key in object;
+	return value is null ? Json.undefined : *value;
+}
+
+private string jsonString(Json object, string key)
+{
+	const value = child(object, key);
+	return value.type == Json.Type.string ? value.get!string : "";
+}
+
+unittest // an OOMKilled agent container reads as oom with its limit, an Evicted pod as evicted with its message, a plain failure as neither
+{
+	const oom = parseJsonString(`{"spec":{"containers":[{"name":"agent","resources":{"limits":{"memory":"2Gi"}}}]},`
+		~ `"status":{"containerStatuses":[{"name":"agent","state":{"terminated":{"exitCode":137,"reason":"OOMKilled"}}}]}}`);
+	const evicted = parseJsonString(`{"status":{"phase":"Failed","reason":"Evicted","message":"low on memory"}}`);
+	const plain = parseJsonString(`{"status":{"containerStatuses":[{"name":"agent","state":{"terminated":{"exitCode":1,"reason":"Error"}}}]}}`);
+
+	[podEnd(oom), podEnd(evicted), podEnd(plain), podEnd(Json("not a pod"))].should.equal([
+		PodEnd("oom", "OOMKilled (memory limit 2Gi)"), PodEnd("evicted", "Evicted: low on memory"), PodEnd.init, PodEnd.init]);
 }
 
 private string leaseField(Json lease, string section, string key)

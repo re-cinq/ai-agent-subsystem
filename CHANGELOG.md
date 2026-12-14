@@ -8,6 +8,10 @@ the npm package versions.
 
 ### Added
 
+- **`/metrics` tells an infrastructure failure from a story failure.** `controller_run_failures_total` gains a `reason` label next to its `kind`: `infrastructure` when a precondition failed (image pull, OOM kill, eviction, a missing Secret or reference, a failed init container, a preemption), `timeout` when a Job, supervisor or batch deadline passed, and `agent` otherwise. Queries on `kind` keep working. (#400)
+
+- **`/metrics` counts the runs killed before they reported usage.** `agent_runs_killed_without_usage_total{reason}` counts a failed run whose output holds no usage report, by why its pod ended: `oom`, `evicted` or `timeout`, plus `cancelled` for a run preempted under the Replace policy. Their model cost shows nowhere else. (#399)
+
 - **`/metrics` counts the tokens each run used.** `agent_tokens_total{model,reasoning,direction}` adds up the final usage report of every finished run, per model and direction (`in`, `out`, `cache_read`, `cache_write`), for Claude and Gemini runs, batch runs included. Codex reports name no model and are not counted yet. (#397)
 
 ### Changed

@@ -190,17 +190,21 @@ phase at the last poll; `controller_runs_completed_total{phase,exit_code}` count
 transition; `controller_run_duration_seconds{phase}` is a histogram from `status.startedAt` to the
 terminal patch; `controller_run_queue_seconds` is a histogram of the wait from an Agent's
 `creationTimestamp` to its Job, which is how long it sat behind a Station's concurrency limit; and
-`controller_run_failures_total{reason}` counts the runs that ended with a failure reason, by reason
-class (`infrastructure`, `timeout`, `agent`) rather than by message, so the series stay few:
-`timeout` when the Job or supervisor deadline passed, `infrastructure` when a precondition failed
-(a missing reference, a garbage-collected Job, a preempted run, or an evicted, OOM-killed,
-unpullable, unconfigurable or init-failed pod), and `agent` otherwise. A run failed for a missing
-reference is counted and not timed, since it never ran; a run preempted under the Replace policy has
-no terminal status and is counted under `infrastructure`.
+`controller_run_failures_total{kind,reason}` counts the runs that ended with a failure, by kind
+(`missing_ref`, `job_failed`, `output_unavailable`, `preempted`) and by reason class
+(`infrastructure`, `timeout`, `agent`) rather than by message, so the series stay few: `timeout` when
+the Job, supervisor or batch deadline passed, `infrastructure` when a precondition failed (a missing
+reference, a garbage-collected Job, a preempted run, or an evicted, OOM-killed, unpullable,
+unconfigurable or init-failed pod), and `agent` otherwise. A run failed for a missing reference is
+counted and not timed, since it never ran; a run preempted under the Replace policy has no terminal
+status and appears only as `kind="preempted"`.
 `agent_tokens_total{model,reasoning,direction}` adds up the tokens in each finished run's final
 usage report, per model and `direction` (`in`, `out`, `cache_read`, `cache_write`); it reads Claude's
 `modelUsage` and Gemini's `stats.models`, so Codex runs, whose report names no model, are not counted,
 and `reasoning` is `none` until a run can set a reasoning level.
+`agent_runs_killed_without_usage_total{reason}` counts the runs whose cost shows nowhere: a failed run
+whose output holds no usage report, by why its pod ended (`oom`, `evicted`, `timeout`), and a run
+preempted under the Replace policy (`cancelled`).
 `controller_batch_cleanup_failures_total` counts failed attempts to delete a batch run's provider-side
 objects (see [batch runs](#batch-runs)); a steady rise means batches are being left at the provider.
 Every number is the leader's own process state: a restart starts them from zero, which Prometheus

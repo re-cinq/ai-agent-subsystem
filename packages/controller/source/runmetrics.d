@@ -7,15 +7,16 @@ import agentcore.crds.agent : Agent;
 import agentcore.output.usage : tokensByModel;
 import agentcore.reconcile.reconcile : ActionKind;
 import agentcore.reconcile.reconcile_driver : ReconcileEffect;
-import metrics : recordAgentTokens, recordBatchCleanupFailure, recordRunCompleted, recordRunDuration, recordRunFailure, recordRunQueued;
+import metrics : recordAgentTokens, recordBatchCleanupFailure, recordRunCompleted, recordRunDuration, recordRunFailure,
+	recordRunKilledWithoutUsage, recordRunQueued;
 
 /// Turn what one reconcile decided into the run metrics: a start records how long
 /// the Agent waited since its creation; a terminal transition records the run's
 /// phase and exit code, its duration since `startedAt` when it ran at all, and the
 /// kind of reason it ended with, if any. A run preempted under the Replace policy is
 /// deleted at Running and gets no terminal status, so its only trace is the failure
-/// kind recorded here. `now` is the RFC3339 timestamp the status patch carried, so
-/// the metric and the status agree to the second.
+/// kind and cancellation recorded here. `now` is the RFC3339 timestamp the status
+/// patch carried, so the metric and the status agree to the second.
 void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now) nothrow
 {
 	if (effect.batchCleanupFailed)
@@ -35,11 +36,12 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 	case ActionKind.replaceRun:
 	case ActionKind.replaceWithBatch:
 		recordRunQueued(secondsBetween(agent.metadata.creationTimestamp, now));
-		recordRunFailure("infrastructure");
+		recordRunFailure("preempted", "infrastructure");
+		recordRunKilledWithoutUsage("cancelled");
 		break;
 	case ActionKind.failMissingRef:
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
-		recordRunFailure("infrastructure");
+		recordRunFailure("missing_ref", "infrastructure");
 		break;
 	case ActionKind.complete:
 	case ActionKind.batchTimeoutFail:
@@ -48,7 +50,9 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
 		recordRunDuration(cast(string) effect.decision.phase, secondsBetween(agent.status.startedAt, now));
 		if (effect.decision.failureReason.length)
-			recordRunFailure(effect.failureClass.length ? effect.failureClass : "agent");
+			recordRunFailure(effect.decision.phase == Phase.failed ? "job_failed" : "output_unavailable", failureReasonClass(effect));
+		if (effect.decision.killedWithoutUsage.length)
+			recordRunKilledWithoutUsage(effect.decision.killedWithoutUsage);
 		break;
 	}
 }
@@ -72,6 +76,15 @@ void recordTokenUsage(string output) nothrow
 	catch (Exception)
 	{
 	}
+}
+
+/// The reason class of a run that ended with a failure: a timed-out batch is a timeout,
+/// otherwise the class the reconcile read from the Job and its pod, and `agent` when none.
+private string failureReasonClass(const ReconcileEffect effect) nothrow
+{
+	if (effect.decision.kind == ActionKind.batchTimeoutFail)
+		return "timeout";
+	return effect.failureClass.length ? effect.failureClass : "agent";
 }
 
 /// Seconds from one RFC3339 timestamp to another; 0 when either is missing or
@@ -119,13 +132,14 @@ unittest
 	text.should.contain(`controller_run_queue_seconds_bucket{le="8"} 1`);
 	text.should.contain(`controller_runs_completed_total{phase="Failed",exit_code="1"} 1`);
 	text.should.contain(`controller_run_duration_seconds_sum{phase="Failed"} 600`);
-	text.should.contain(`controller_run_failures_total{reason="agent"} 1`);
+	text.should.contain(`controller_run_failures_total{kind="job_failed",reason="agent"} 1`);
 }
 
 unittest
 {
 	// A missing reference never ran: counted as completed, no duration observed. A
-	// preemption leaves no terminal status: counted only as a failure kind.
+	// preemption leaves no terminal status: counted as a failure kind and cancelled
+	// without usage.
 	resetMetrics();
 	Agent agent;
 	agent.metadata.creationTimestamp = "2026-10-09T10:00:00Z";
@@ -139,7 +153,9 @@ unittest
 
 	text.should.contain(`controller_runs_completed_total{phase="Failed",exit_code="0"} 1`);
 	text.should.not.contain("controller_run_duration_seconds_count");
-	text.should.contain(`controller_run_failures_total{reason="infrastructure"} 2`);
+	text.should.contain(`controller_run_failures_total{kind="missing_ref",reason="infrastructure"} 1`);
+	text.should.contain(`controller_run_failures_total{kind="preempted",reason="infrastructure"} 1`);
+	text.should.contain(`agent_runs_killed_without_usage_total{reason="cancelled"} 1`);
 	text.should.contain("controller_run_queue_seconds_count 1");
 }
 
@@ -167,7 +183,7 @@ unittest // a model fallback start leaves the queue wait metric unchanged, since
 	renderMetrics().should.equal(before);
 }
 
-unittest // a timed-out batch failure and an explicit failureClass record their respective failure reasons
+unittest // a timed-out batch and a Job classed as timed out both record reason="timeout"
 {
 	resetMetrics();
 	Agent agent;
@@ -181,6 +197,22 @@ unittest // a timed-out batch failure and an explicit failureClass record their 
 	recordRunEffect(agent, timeoutEffect, "2026-10-09T11:00:00Z");
 
 	const text = renderMetrics();
-	text.should.contain(`controller_run_failures_total{reason="agent"} 1`);
-	text.should.contain(`controller_run_failures_total{reason="timeout"} 1`);
+	text.should.contain(`controller_run_failures_total{kind="job_failed",reason="timeout"} 2`);
+}
+
+unittest // a run that ended killed without usage counts agent_runs_killed_without_usage_total by reason
+{
+	resetMetrics();
+	Agent agent;
+	auto decision = Decision(ActionKind.complete, Phase.failed, 137, "oom");
+	decision.killedWithoutUsage = "oom";
+
+	recordRunEffect(agent, ReconcileEffect(false, "", decision), "2026-10-09T10:00:00Z");
+	recordRunEffect(agent, ReconcileEffect(true, "old-batch", Decision(ActionKind.replaceWithBatch, Phase.running)),
+		"2026-10-09T10:00:01Z");
+
+	const text = renderMetrics();
+	text.should.contain("# TYPE agent_runs_killed_without_usage_total counter");
+	text.should.contain(`agent_runs_killed_without_usage_total{reason="oom"} 1`);
+	text.should.contain(`agent_runs_killed_without_usage_total{reason="cancelled"} 1`);
 }

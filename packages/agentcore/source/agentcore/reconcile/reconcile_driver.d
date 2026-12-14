@@ -31,7 +31,7 @@ import agentcore.kube.jsonbody : batchCleanupAttemptsPatch, addFinalizerPatch, b
 import agentcore.kube.kubeclient : KubeClient, NotFound, PodResult;
 import agentcore.reconcile.prune : agentsToPrune;
 import agentcore.reconcile.reconcile : ActionKind, BatchRun, batchPolled, batchTimedOut, cancelsBatch,
-	agentCliFailed, classifyFailure, coherentExitCode, decide, Decision, JobOutcome, JobState;
+	agentCliFailed, classifyFailure, coherentExitCode, decide, Decision, JobOutcome, JobState, killedWithoutUsageReason;
 import agentcore.core.types : Phase;
 import agentcore.vendors.select : agentForModel;
 import agentcore.output.event : EventSource;
@@ -641,6 +641,8 @@ private void enrichFromPod(KubeClient client, string ns, string jobName, ref Job
 		if (outcome.state == JobState.failed)
 			outcome.failureClass = classifyFailure(outcome.reason, pod.exitCode, pod.infrastructureFailure);
 		outcome.output = pod.log;
+		outcome.killReason = pod.killReason;
+		outcome.killedWithoutUsage = killedWithoutUsageReason(outcome);
 		outcome.sessionId = lastSessionId(pod.log);
 		if (outcome.state == JobState.failed && pod.terminationNote.length && !outcome.reason.startsWith("DeadlineExceeded"))
 			outcome.reason = outcome.reason.length ? pod.terminationNote ~ "; " ~ outcome.reason : pod.terminationNote;
