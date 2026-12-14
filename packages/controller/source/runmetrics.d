@@ -35,11 +35,11 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 	case ActionKind.replaceRun:
 	case ActionKind.replaceWithBatch:
 		recordRunQueued(secondsBetween(agent.metadata.creationTimestamp, now));
-		recordRunFailure("preempted");
+		recordRunFailure("infrastructure");
 		break;
 	case ActionKind.failMissingRef:
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
-		recordRunFailure("missing_ref");
+		recordRunFailure("infrastructure");
 		break;
 	case ActionKind.complete:
 	case ActionKind.batchTimeoutFail:
@@ -48,7 +48,7 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
 		recordRunDuration(cast(string) effect.decision.phase, secondsBetween(agent.status.startedAt, now));
 		if (effect.decision.failureReason.length)
-			recordRunFailure(effect.decision.phase == Phase.failed ? "job_failed" : "output_unavailable");
+			recordRunFailure(effect.failureClass.length ? effect.failureClass : "agent");
 		break;
 	}
 }
@@ -119,7 +119,7 @@ unittest
 	text.should.contain(`controller_run_queue_seconds_bucket{le="8"} 1`);
 	text.should.contain(`controller_runs_completed_total{phase="Failed",exit_code="1"} 1`);
 	text.should.contain(`controller_run_duration_seconds_sum{phase="Failed"} 600`);
-	text.should.contain(`controller_run_failures_total{kind="job_failed"} 1`);
+	text.should.contain(`controller_run_failures_total{reason="agent"} 1`);
 }
 
 unittest
@@ -139,8 +139,7 @@ unittest
 
 	text.should.contain(`controller_runs_completed_total{phase="Failed",exit_code="0"} 1`);
 	text.should.not.contain("controller_run_duration_seconds_count");
-	text.should.contain(`controller_run_failures_total{kind="missing_ref"} 1`);
-	text.should.contain(`controller_run_failures_total{kind="preempted"} 1`);
+	text.should.contain(`controller_run_failures_total{reason="infrastructure"} 2`);
 	text.should.contain("controller_run_queue_seconds_count 1");
 }
 
@@ -166,4 +165,22 @@ unittest // a model fallback start leaves the queue wait metric unchanged, since
 		"2026-10-09T10:05:00Z");
 
 	renderMetrics().should.equal(before);
+}
+
+unittest // a timed-out batch failure and an explicit failureClass record their respective failure reasons
+{
+	resetMetrics();
+	Agent agent;
+	agent.status.startedAt = "2026-10-09T10:00:00Z";
+
+	recordRunEffect(agent, ReconcileEffect(false, "", Decision(ActionKind.batchTimeoutFail, Phase.failed, 1,
+		"batch timed out")), "2026-10-09T11:00:00Z");
+	auto timeoutEffect = ReconcileEffect(false, "", Decision(ActionKind.complete, Phase.failed, 124,
+		"BackoffLimitExceeded"));
+	timeoutEffect.failureClass = "timeout";
+	recordRunEffect(agent, timeoutEffect, "2026-10-09T11:00:00Z");
+
+	const text = renderMetrics();
+	text.should.contain(`controller_run_failures_total{reason="agent"} 1`);
+	text.should.contain(`controller_run_failures_total{reason="timeout"} 1`);
 }

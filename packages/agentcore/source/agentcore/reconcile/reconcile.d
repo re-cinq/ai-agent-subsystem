@@ -22,6 +22,7 @@ struct JobOutcome
 	string sessionId;
 	string prUrl;
 	bool agentFailed; /// the agent CLI itself failed, see agentCliFailed
+	string failureClass; /// why a failed run failed, see classifyFailure; empty until classified
 }
 
 /// Reconcile the Job-level state with a pod-reported exit code so `status` never
@@ -56,6 +57,18 @@ bool agentCliFailed(int podExitCode, string jobReason) @safe pure nothrow
 
 	return podExitCode > 0 && podExitCode < signalExitFloor && podExitCode != deadlineExitCode
 		&& !jobReason.startsWith(jobDeadlineReason);
+}
+
+/// The fixed `reason` class of a failed run: `timeout` when the Job's deadline passed or the
+/// supervisor's deadline exit code came back, `infrastructure` when the pod never ran the agent
+/// for lack of a precondition (`podInfrastructure`), and `agent` otherwise.
+string classifyFailure(string jobReason, int podExitCode, bool podInfrastructure) @safe pure nothrow
+{
+	import std.algorithm.searching : startsWith;
+
+	if (jobReason.startsWith(jobDeadlineReason) || podExitCode == deadlineExitCode)
+		return "timeout";
+	return podInfrastructure ? "infrastructure" : "agent";
 }
 
 /// What the controller should do for an Agent, decided purely from inputs.
@@ -195,6 +208,16 @@ bool batchTimedOut(string startedAt, string now, int timeoutMinutes) @safe
 }
 
 version (unittest) import fluent.asserts;
+
+@safe unittest // a deadline is a timeout, a missing precondition infrastructure, anything else the agent
+{
+	[
+		classifyFailure("DeadlineExceeded", 1, false),
+		classifyFailure("BackoffLimitExceeded", 124, false),
+		classifyFailure("BackoffLimitExceeded", 137, true),
+		classifyFailure("BackoffLimitExceeded", 42, false),
+	].should.equal(["timeout", "timeout", "infrastructure", "agent"]);
+}
 
 @safe unittest
 {
