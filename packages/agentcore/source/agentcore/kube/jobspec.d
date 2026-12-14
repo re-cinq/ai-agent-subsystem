@@ -729,15 +729,9 @@ struct PodRequests
 PodRequests agentPodRequests(Json template_)
 {
 	Json resources = agentResources();
-	if (template_.type == Json.Type.object && ("spec" in template_)
-		&& template_["spec"].type == Json.Type.object && ("containers" in template_["spec"]))
-	{
-		foreach (container; template_["spec"]["containers"].get!(Json[]))
-		{
-			if (isAgentContainer(container) && ("resources" in container))
-				resources = container["resources"];
-		}
-	}
+	Json[] containers = templateShapeViolation(template_).length ? [] : template_["spec"]["containers"].get!(Json[]);
+	foreach (container; containers.filter!(container => isAgentContainer(container) && ("resources" in container)))
+		resources = container["resources"];
 	PodRequests requests;
 	if (resources.type != Json.Type.object || !("requests" in resources)
 		|| resources["requests"].type != Json.Type.object)
