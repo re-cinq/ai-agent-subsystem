@@ -202,6 +202,8 @@ status and appears only as `kind="preempted"`.
 usage report, per model and `direction` (`in`, `out`, `cache_read`, `cache_write`); it reads Claude's
 `modelUsage` and Gemini's `stats.models`, so Codex runs, whose report names no model, are not counted,
 and `reasoning` is `none` until a run can set a reasoning level.
+`agent_cost_usd_total{model}` adds each model's list-price `costUSD` from a finished run's final usage
+report. Only Claude reports a cost; a run that reports none adds nothing, since unknown is not zero.
 `agent_pod_cpu_seconds_total{model}` and `agent_pod_memory_byte_seconds_total{model}` add, when a run's
 pod ends, the CPU cores and memory bytes its `agent` container requested times the run's duration; a
 recording rule that multiplies them by a cluster rate prices a run's compute.

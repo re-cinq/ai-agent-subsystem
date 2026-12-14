@@ -17,6 +17,13 @@ struct ModelTokens
 	double cacheWrite = 0;
 }
 
+/// A model's list-price cost in a run, as the agent CLI's usage report gives it.
+struct ModelCost
+{
+	string model;
+	double usd = 0;
+}
+
 /// The usage reports in a run's output: Claude's `result` event with `usage`,
 /// `total_cost_usd` or `modelUsage`, Gemini's `result` with `stats`, and Codex's
 /// `turn.completed` with `usage`. A line is either the bare event (a batch run) or the
@@ -32,18 +39,35 @@ bool hasUsageReport(string output)
 	return usageReports(output).length > 0;
 }
 
-/// Tokens per model from the Claude (`modelUsage`) and Gemini (`stats.models`) usage
-/// reports in `output`. Codex names no model in its report, so it gives none.
+/// The last usage report in a run's output; undefined when there is none. Claude's
+/// final `result` already sums the whole session, so an earlier report must not count again.
+Json finalUsageReport(string output)
+{
+	auto reports = usageReports(output);
+	return reports.length ? reports[$ - 1] : Json.undefined;
+}
+
+/// Tokens per model from the final Claude (`modelUsage`) or Gemini (`stats.models`) usage
+/// report in `output`. Codex names no model in its report, so it gives none.
 ModelTokens[] tokensByModel(string output)
 {
-	ModelTokens[] tokens;
-	foreach (report; usageReports(output))
-	{
-		tokens ~= modelTokens(field(report, "modelUsage"),
-			["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"]);
-		tokens ~= modelTokens(field(field(report, "stats"), "models"), ["input_tokens", "output_tokens", "cached", ""]);
-	}
-	return tokens;
+	auto report = finalUsageReport(output);
+	return modelTokens(field(report, "modelUsage"),
+		["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"])
+		~ modelTokens(field(field(report, "stats"), "models"), ["input_tokens", "output_tokens", "cached", ""]);
+}
+
+/// Cost per model from the `modelUsage.<model>.costUSD` of Claude's final usage report in
+/// `output`. A model that reports no numeric cost gives none: unknown is not zero.
+ModelCost[] costByModel(string output)
+{
+	auto models = field(finalUsageReport(output), "modelUsage");
+	if (models.type != Json.Type.object)
+		return [];
+	ModelCost[] costs;
+	foreach (string model, usage; models)
+		costs ~= isNumber(field(usage, "costUSD")) ? [ModelCost(model, number(field(usage, "costUSD")))] : [];
+	return costs;
 }
 
 /// The field `key` of a JSON object; undefined when `object` is not an object or lacks it.
@@ -53,6 +77,11 @@ Json field(Json object, string key)
 		return Json.undefined;
 	auto value = key in object;
 	return value is null ? Json.undefined : *value;
+}
+
+private bool isNumber(Json value)
+{
+	return value.type == Json.Type.int_ || value.type == Json.Type.float_;
 }
 
 /// A JSON number as a double; 0 for anything else.
@@ -142,6 +171,24 @@ unittest // Claude, Gemini and Codex final events are usage reports; init, empty
 		~ `{"type":"turn.completed"}`;
 
 	usageReports(output).length.should.equal(3);
+}
+
+unittest // each model's reported costUSD, bare or in its envelope, is its cost; a model without one gives none
+{
+	const output = `{"source":{},"event":{"type":"result","modelUsage":{"m1":{"costUSD":0.25},"m2":{"inputTokens":3},`
+		~ `"m3":{"costUSD":"free"}}}}`;
+
+	costByModel(output).should.equal([ModelCost("m1", 0.25)]);
+}
+
+unittest // only the final usage report counts: an earlier result in the output gives no tokens and no cost
+{
+	const output = `{"type":"result","modelUsage":{"m1":{"inputTokens":100,"costUSD":100}}}` ~ "\n"
+		~ `{"type":"assistant","message":{}}` ~ "\n"
+		~ `{"type":"result","modelUsage":{"m1":{"inputTokens":2,"costUSD":0.25}}}`;
+
+	tokensByModel(output).should.equal([ModelTokens("m1", 2)]);
+	costByModel(output).should.equal([ModelCost("m1", 0.25)]);
 }
 
 unittest // non-numeric counts read as 0

@@ -4,10 +4,10 @@ import std.datetime.systime : SysTime;
 
 import agentcore.core.types : Phase;
 import agentcore.crds.agent : Agent;
-import agentcore.output.usage : tokensByModel;
+import agentcore.output.usage : costByModel, tokensByModel;
 import agentcore.reconcile.reconcile : ActionKind;
 import agentcore.reconcile.reconcile_driver : ReconcileEffect;
-import metrics : recordAgentTokens, recordBatchCleanupFailure, recordPodCompute, recordRunCompleted, recordRunDuration,
+import metrics : recordAgentCost, recordAgentTokens, recordBatchCleanupFailure, recordPodCompute, recordRunCompleted, recordRunDuration,
 	recordRunFailure, recordRunKilledWithoutUsage, recordRunQueued;
 
 /// Turn what one reconcile decided into the run metrics: a start records how long
@@ -46,7 +46,7 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 	case ActionKind.complete:
 	case ActionKind.batchTimeoutFail:
 		if (effect.decision.kind == ActionKind.complete)
-			recordTokenUsage(effect.decision.output);
+			recordUsage(effect.decision.output);
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
 		const duration = secondsBetween(agent.status.startedAt, now);
 		recordRunDuration(cast(string) effect.decision.phase, duration);
@@ -63,11 +63,14 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 /// Reasoning level label: no CRD sets a reasoning level and no CLI report carries one.
 private enum noReasoning = "none";
 
-/// Count the tokens of each model in the CLI's final usage report in `output`.
-void recordTokenUsage(string output) nothrow
+/// Count the tokens and the list-price cost of each model in the CLI's usage report in
+/// `output`; a model that reported no cost records none, since unknown is not zero.
+void recordUsage(string output) nothrow
 {
 	try
 	{
+		foreach (cost; costByModel(output))
+			recordAgentCost(cost.model, cost.usd);
 		foreach (tokens; tokensByModel(output))
 		{
 			recordAgentTokens(tokens.model, noReasoning, "in", tokens.input);
@@ -223,6 +226,13 @@ unittest // a model fallback start leaves the queue wait metric unchanged, since
 		"2026-10-09T10:05:00Z");
 
 	renderMetrics().should.equal(before);
+}
+
+unittest // malformed lines and a non-object modelUsage record no cost
+{
+	resetMetrics();
+	recordUsage("not json\n{\"type\":\"result\",\"modelUsage\":3}\n{\"type\":\"result\",\"modelUsage\":{\"m\":{\"costUSD\":\"x\"}}}");
+	renderMetrics().should.not.contain("agent_cost_usd_total");
 }
 
 unittest // a timed-out batch and a Job classed as timed out both record reason="timeout"
