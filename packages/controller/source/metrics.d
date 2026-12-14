@@ -177,7 +177,7 @@ private string escapeLabel(string value) nothrow
 	string escaped;
 	foreach (c; value)
 	{
-		if (c == '\\' || c == '"')
+		if (c == '\\' || c == '"' || c == '\n')
 			escaped ~= '\\';
 		escaped ~= c == '\n' ? 'n' : c;
 	}
@@ -422,4 +422,13 @@ unittest // recordAgentTokens adds the amount, keeps directions apart and skips 
 	text.should.contain("# TYPE agent_tokens_total counter");
 	text.should.contain(`agent_tokens_total{model="m1",reasoning="none",direction="in"} 12`);
 	text.should.not.contain("cache_read");
+}
+
+unittest // a newline in a model name is escaped as backslash-n and cannot start a new line
+{
+	resetMetrics();
+
+	recordAgentTokens("m1\ninjected 1", "none", "in", 3);
+
+	renderMetrics().should.contain(`agent_tokens_total{model="m1\ninjected 1",reasoning="none",direction="in"} 3`);
 }

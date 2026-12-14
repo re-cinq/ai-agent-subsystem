@@ -6,6 +6,10 @@ the npm package versions.
 
 ## Unreleased
 
+### Added
+
+- **`/metrics` counts the tokens each run used.** `agent_tokens_total{model,reasoning,direction}` adds up the final usage report of every finished run, per model and direction (`in`, `out`, `cache_read`, `cache_write`), for Claude and Gemini runs, batch runs included. Codex reports name no model and are not counted yet. (#397)
+
 ## v0.21.8
 
 ### Added

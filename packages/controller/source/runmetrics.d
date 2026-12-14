@@ -4,11 +4,9 @@ import std.datetime.systime : SysTime;
 
 import agentcore.core.types : Phase;
 import agentcore.crds.agent : Agent;
+import agentcore.output.usage : tokensByModel;
 import agentcore.reconcile.reconcile : ActionKind;
 import agentcore.reconcile.reconcile_driver : ReconcileEffect;
-import std.json : JSONType, JSONValue, parseJSON;
-import std.string : lineSplitter;
-
 import metrics : recordAgentTokens, recordBatchCleanupFailure, recordRunCompleted, recordRunDuration, recordRunFailure, recordRunQueued;
 
 /// Turn what one reconcile decided into the run metrics: a start records how long
@@ -55,84 +53,24 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 	}
 }
 
-/// Reasoning level label when the CLI report carries none.
+/// Reasoning level label: no CRD sets a reasoning level and no CLI report carries one.
 private enum noReasoning = "none";
 
-/// Count the tokens of the CLI's final usage report in `output`: a Claude `result`
-/// (per model, from `modelUsage`) or a Gemini `result` (from `stats.models`), either
-/// bare or inside the supervisor's `{"source":...,"event":...}` envelope. Only
-/// `result` lines count, so intermediate assistant reports are not double-counted.
+/// Count the tokens of each model in the CLI's final usage report in `output`.
 void recordTokenUsage(string output) nothrow
 {
 	try
 	{
-		foreach (line; output.lineSplitter)
+		foreach (tokens; tokensByModel(output))
 		{
-			JSONValue root;
-			try
-				root = parseJSON(line);
-			catch (Exception)
-				continue;
-			if (root.type != JSONType.object)
-				continue;
-			if (auto envelope = "event" in root.object)
-				if (envelope.type == JSONType.object)
-					root = *envelope;
-			if (root.type != JSONType.object || tokenField(root, "type") != "result")
-				continue;
-			if (auto usage = "modelUsage" in root.object)
-				recordModels(*usage, "inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens");
-			else if (auto stats = "stats" in root.object)
-				if (stats.type == JSONType.object)
-					if (auto models = "models" in stats.object)
-						recordModels(*models, "input_tokens", "output_tokens", "cached", "");
+			recordAgentTokens(tokens.model, noReasoning, "in", tokens.input);
+			recordAgentTokens(tokens.model, noReasoning, "out", tokens.output);
+			recordAgentTokens(tokens.model, noReasoning, "cache_read", tokens.cacheRead);
+			recordAgentTokens(tokens.model, noReasoning, "cache_write", tokens.cacheWrite);
 		}
 	}
 	catch (Exception)
 	{
-	}
-}
-
-private void recordModels(const JSONValue models, string inKey, string outKey, string readKey, string writeKey)
-{
-	if (models.type != JSONType.object)
-		return;
-	foreach (model, usage; models.object)
-	{
-		if (usage.type != JSONType.object)
-			continue;
-		recordAgentTokens(model, noReasoning, "in", tokenCount(usage, inKey));
-		recordAgentTokens(model, noReasoning, "out", tokenCount(usage, outKey));
-		recordAgentTokens(model, noReasoning, "cache_read", tokenCount(usage, readKey));
-		recordAgentTokens(model, noReasoning, "cache_write", tokenCount(usage, writeKey));
-	}
-}
-
-private string tokenField(const JSONValue object, string key)
-{
-	if (auto value = key in object.object)
-		if (value.type == JSONType.string)
-			return value.str;
-	return "";
-}
-
-private double tokenCount(const JSONValue object, string key)
-{
-	if (key.length == 0)
-		return 0;
-	auto value = key in object.object;
-	if (value is null)
-		return 0;
-	switch (value.type)
-	{
-	case JSONType.integer:
-		return value.integer;
-	case JSONType.uinteger:
-		return value.uinteger;
-	case JSONType.float_:
-		return value.floating;
-	default:
-		return 0;
 	}
 }
 
