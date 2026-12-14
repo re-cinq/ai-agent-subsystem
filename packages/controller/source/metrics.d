@@ -120,6 +120,14 @@ void recordRunFailure(string kind) nothrow
 		`kind="` ~ kind ~ `"`);
 }
 
+/// Count a run whose pod ended without a usage report, by why it was killed
+/// (timeout, oom, evicted, cancelled): cost that shows up nowhere else.
+void recordRunKilledWithoutUsage(string reason) nothrow
+{
+	addCounter("agent_runs_killed_without_usage_total",
+		"Runs killed before writing their usage, by reason.", `reason="` ~ reason ~ `"`);
+}
+
 /// Count one failed attempt to delete a batch's provider-side objects.
 void recordBatchCleanupFailure() nothrow
 {
