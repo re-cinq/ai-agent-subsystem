@@ -2710,3 +2710,21 @@ unittest // a pod's termination note goes ahead of the Job's reason; a deadline 
 	reasons[0].should.equal("OOMKilled (memory limit 2Gi); BackoffLimitExceeded");
 	reasons[1].should.equal("DeadlineExceeded: Job was active longer than specified deadline");
 }
+
+unittest // a pod's termination note becomes the failureReason when the Job carries no reason of its own
+{
+	auto client = new FakeKubeClient;
+	client.outcome = JobOutcome(JobState.failed, 1, "", "");
+	client.podNameValue = "agent-job-run-n-xyz";
+	client.podResultValue = PodResult(137, "", "", "OOMKilled (memory limit 2Gi)");
+	client.station.metadata.name = "stn";
+
+	Agent agent;
+	agent.metadata.name = "run-n";
+	agent.spec.stationRef = "stn";
+	agent.status.phase = Phase.running;
+	agent.status.jobName = "agent-job-run-n";
+
+	reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T12:00:00Z", null);
+	client.statusPatches[0]["status"]["failureReason"].get!string.should.equal("OOMKilled (memory limit 2Gi)");
+}

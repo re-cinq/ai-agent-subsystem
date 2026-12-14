@@ -106,6 +106,28 @@ unittest // OOMKilled agent container under a 2Gi memory limit reports OOMKilled
 	status["failureReason"].get!string.should.equal("OOMKilled (memory limit 2Gi); BackoffLimitExceeded");
 }
 
+unittest // OOMKilled agent container without a memory limit reports OOMKilled; BackoffLimitExceeded
+{
+	const job = `{"status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded"}]}}`;
+	const pod = `{
+		"metadata":{"name":"agent-job-run-oom-nolimit-pod"},
+		"spec":{"containers":[{"name":"agent"}]},
+		"status":{
+			"phase":"Failed",
+			"containerStatuses":[{
+				"name":"agent",
+				"state":{"terminated":{"exitCode":137,"reason":"OOMKilled"}}
+			}]
+		}
+	}`;
+
+	const status = reconcileFailedPod("run-oom-nolimit", job, "agent-job-run-oom-nolimit-pod", pod);
+
+	status["phase"].get!string.should.equal("Failed");
+	status["exitCode"].get!long.should.equal(137);
+	status["failureReason"].get!string.should.equal("OOMKilled; BackoffLimitExceeded");
+}
+
 unittest // Evicted pod with a message reports Evicted: <message>; BackoffLimitExceeded
 {
 	const job = `{"status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded"}]}}`;
