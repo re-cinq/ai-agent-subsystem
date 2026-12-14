@@ -132,35 +132,11 @@ void recordBatchCleanupFailure() nothrow
 /// multiplies these by a cluster rate to price a run.
 void recordPodCompute(string model, double cpuSeconds, double memoryByteSeconds) nothrow
 {
-	const labels = `model="` ~ escapeLabelValue(model) ~ `"`;
-	addCounterBy("agent_pod_cpu_seconds_total", "CPU requested by run pods times their duration, by model.",
+	const labels = `model="` ~ escapeLabel(model) ~ `"`;
+	addCounter("agent_pod_cpu_seconds_total", "CPU requested by run pods times their duration, by model.",
 		labels, cpuSeconds);
-	addCounterBy("agent_pod_memory_byte_seconds_total",
+	addCounter("agent_pod_memory_byte_seconds_total",
 		"Memory bytes requested by run pods times their duration, by model.", labels, memoryByteSeconds);
-}
-
-/// Escape a label value per the text exposition format: backslash, double quote and newline.
-private string escapeLabelValue(string value) nothrow
-{
-	auto escaped = appender!string;
-	foreach (ch; value)
-	{
-		switch (ch)
-		{
-		case '\\':
-			escaped ~= `\\`;
-			break;
-		case '"':
-			escaped ~= `\"`;
-			break;
-		case '\n':
-			escaped ~= `\n`;
-			break;
-		default:
-			escaped ~= ch;
-		}
-	}
-	return escaped[];
 }
 
 /// Record how long a run waited from its creation to its Job being created.
@@ -197,12 +173,30 @@ void recordLeadership(bool isLeader) nothrow
 		isLeader ? 1 : 0);
 }
 
-private void addCounter(string name, string help, string labels) nothrow
+/// Add `amount` tokens to `agent_tokens_total` for a model, reasoning level and
+/// direction (in, out, cache_read or cache_write). Zero amounts create no series.
+void recordAgentTokens(string model, string reasoning, string direction, double amount) nothrow
 {
-	addCounterBy(name, help, labels, 1);
+	if (amount <= 0)
+		return;
+	addCounter("agent_tokens_total", "Agent CLI tokens per run, by model, reasoning level and direction.",
+		`model="` ~ escapeLabel(model) ~ `",reasoning="` ~ escapeLabel(reasoning) ~ `",direction="` ~ direction ~ `"`,
+		amount);
 }
 
-private void addCounterBy(string name, string help, string labels, double amount) nothrow
+private string escapeLabel(string value) nothrow
+{
+	string escaped;
+	foreach (c; value)
+	{
+		if (c == '\\' || c == '"' || c == '\n')
+			escaped ~= '\\';
+		escaped ~= c == '\n' ? 'n' : c;
+	}
+	return escaped;
+}
+
+private void addCounter(string name, string help, string labels, double amount = 1) nothrow
 {
 	try
 	{
@@ -456,4 +450,28 @@ unittest // a model label that is not label-safe is escaped, never injecting a s
 	foreach (line; renderMetrics().splitLines)
 		line.startsWith("fake_metric").should.equal(false);
 	renderMetrics().should.contain(`agent_pod_cpu_seconds_total{model="x\"} 1\nfake_metric{a=\"b"} 1`);
+}
+
+unittest // recordAgentTokens adds the amount, keeps directions apart and skips zero
+{
+	resetMetrics();
+
+	recordAgentTokens("m1", "none", "in", 5);
+	recordAgentTokens("m1", "none", "in", 7);
+	recordAgentTokens("m1", "none", "cache_read", 0);
+
+	const text = renderMetrics();
+
+	text.should.contain("# TYPE agent_tokens_total counter");
+	text.should.contain(`agent_tokens_total{model="m1",reasoning="none",direction="in"} 12`);
+	text.should.not.contain("cache_read");
+}
+
+unittest // a newline in a model name is escaped as backslash-n and cannot start a new line
+{
+	resetMetrics();
+
+	recordAgentTokens("m1\ninjected 1", "none", "in", 3);
+
+	renderMetrics().should.contain(`agent_tokens_total{model="m1\ninjected 1",reasoning="none",direction="in"} 3`);
 }
