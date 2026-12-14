@@ -6,6 +6,10 @@ the npm package versions.
 
 ## Unreleased
 
+### Added
+
+- **`/metrics` counts the tokens each run used.** `agent_tokens_total{model,reasoning,direction}` adds up the final usage report of every finished run, per model and direction (`in`, `out`, `cache_read`, `cache_write`), for Claude and Gemini runs, batch runs included. Codex reports name no model and are not counted yet. (#397)
+
 ### Changed
 
 - **A failed Agent says when its pod ran out of memory or was evicted.** `status.failureReason` now leads with what the pod itself reports: `OOMKilled (memory limit 2Gi); BackoffLimitExceeded` when the `agent` container was OOM-killed, or `Evicted: <the pod's message>; BackoffLimitExceeded` when the node evicted the pod. A Job past its deadline, and a pod already garbage-collected, keep today's text, and neither starts a fallback model. (#435)
