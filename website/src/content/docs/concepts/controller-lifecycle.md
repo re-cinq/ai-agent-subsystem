@@ -198,6 +198,9 @@ usage report, per model and `direction` (`in`, `out`, `cache_read`, `cache_write
 and `reasoning` is `none` until a run can set a reasoning level.
 `agent_cost_usd_total{model}` adds each model's list-price `costUSD` from a finished run's final usage
 report. Only Claude reports a cost; a run that reports none adds nothing, since unknown is not zero.
+`agent_runs_killed_without_usage_total{reason}` counts the runs whose cost shows nowhere: a failed run
+whose output holds no usage report, by why its pod ended (`oom`, `evicted`, `timeout`), and a run
+preempted under the Replace policy (`cancelled`).
 `controller_batch_cleanup_failures_total` counts failed attempts to delete a batch run's provider-side
 objects (see [batch runs](#batch-runs)); a steady rise means batches are being left at the provider.
 Every number is the leader's own process state: a restart starts them from zero, which Prometheus

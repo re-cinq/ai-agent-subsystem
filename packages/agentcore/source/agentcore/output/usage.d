@@ -33,6 +33,12 @@ Json[] usageReports(string output)
 	return output.splitter('\n').map!eventOf.filter!isUsageReport.array;
 }
 
+/// True when a run's output holds a usage report.
+bool hasUsageReport(string output)
+{
+	return usageReports(output).length > 0;
+}
+
 /// The last usage report in a run's output; undefined when there is none. Claude's
 /// final `result` already sums the whole session, so an earlier report must not count again.
 Json finalUsageReport(string output)
