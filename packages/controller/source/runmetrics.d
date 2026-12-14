@@ -1,14 +1,14 @@
 module runmetrics;
 
 import std.datetime.systime : SysTime;
-import std.json : JSONType, JSONValue, parseJSON;
-import std.string : lineSplitter;
 
 import agentcore.core.types : Phase;
 import agentcore.crds.agent : Agent;
+import agentcore.output.usage : costByModel, tokensByModel;
 import agentcore.reconcile.reconcile : ActionKind;
 import agentcore.reconcile.reconcile_driver : ReconcileEffect;
-import metrics : recordAgentCost, recordBatchCleanupFailure, recordRunCompleted, recordRunDuration, recordRunFailure, recordRunQueued;
+import metrics : recordAgentCost, recordAgentTokens, recordBatchCleanupFailure, recordRunCompleted, recordRunDuration,
+	recordRunFailure, recordRunQueued;
 
 /// Turn what one reconcile decided into the run metrics: a start records how long
 /// the Agent waited since its creation; a terminal transition records the run's
@@ -44,57 +44,33 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 		break;
 	case ActionKind.complete:
 	case ActionKind.batchTimeoutFail:
+		if (effect.decision.kind == ActionKind.complete)
+			recordUsage(effect.decision.output);
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
 		recordRunDuration(cast(string) effect.decision.phase, secondsBetween(agent.status.startedAt, now));
 		if (effect.decision.failureReason.length)
 			recordRunFailure(effect.decision.phase == Phase.failed ? "job_failed" : "output_unavailable");
-		if (effect.decision.kind == ActionKind.complete)
-			recordCostFromOutput(effect.decision.output);
 		break;
 	}
 }
 
-/// Record each model's `modelUsage.<model>.costUSD` from the final `result` line of
-/// an agent CLI's output; earlier result-shaped lines are ignored. A model that
-/// reported no numeric cost records nothing: unknown is not zero. Unparseable lines
-/// are skipped.
-void recordCostFromOutput(string output) nothrow
+/// Reasoning level label: no CRD sets a reasoning level and no CLI report carries one.
+private enum noReasoning = "none";
+
+/// Count the tokens and the list-price cost of each model in the CLI's usage report in
+/// `output`; a model that reported no cost records none, since unknown is not zero.
+void recordUsage(string output) nothrow
 {
 	try
 	{
-		JSONValue finalReport;
-		bool found;
-		foreach (line; output.lineSplitter)
+		foreach (cost; costByModel(output))
+			recordAgentCost(cost.model, cost.usd);
+		foreach (tokens; tokensByModel(output))
 		{
-			JSONValue json;
-			try
-				json = parseJSON(line);
-			catch (Exception)
-				continue;
-			if (json.type != JSONType.object)
-				continue;
-			const type = "type" in json.object;
-			if (type is null || type.type != JSONType.string || type.str != "result")
-				continue;
-			finalReport = json;
-			found = true;
-		}
-		if (!found)
-			return;
-		const usage = "modelUsage" in finalReport.object;
-		if (usage is null || usage.type != JSONType.object)
-			return;
-		foreach (model, entry; usage.object)
-		{
-			if (entry.type != JSONType.object)
-				continue;
-			const cost = "costUSD" in entry.object;
-			if (cost is null)
-				continue;
-			if (cost.type == JSONType.float_)
-				recordAgentCost(model, cost.floating);
-			else if (cost.type == JSONType.integer)
-				recordAgentCost(model, cast(double) cost.integer);
+			recordAgentTokens(tokens.model, noReasoning, "in", tokens.input);
+			recordAgentTokens(tokens.model, noReasoning, "out", tokens.output);
+			recordAgentTokens(tokens.model, noReasoning, "cache_read", tokens.cacheRead);
+			recordAgentTokens(tokens.model, noReasoning, "cache_write", tokens.cacheWrite);
 		}
 	}
 	catch (Exception)
@@ -199,6 +175,6 @@ unittest // a model fallback start leaves the queue wait metric unchanged, since
 unittest // malformed lines and a non-object modelUsage record no cost
 {
 	resetMetrics();
-	recordCostFromOutput("not json\n{\"type\":\"result\",\"modelUsage\":3}\n{\"type\":\"result\",\"modelUsage\":{\"m\":{\"costUSD\":\"x\"}}}");
+	recordUsage("not json\n{\"type\":\"result\",\"modelUsage\":3}\n{\"type\":\"result\",\"modelUsage\":{\"m\":{\"costUSD\":\"x\"}}}");
 	renderMetrics().should.not.contain("agent_cost_usd_total");
 }

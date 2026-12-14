@@ -147,31 +147,7 @@ void recordAgentCost(string model, double usd) nothrow
 		if (c == '\n' || c == '\r')
 			return;
 	addCounter("agent_cost_usd_total", "Model cost per run at list price in USD, by model.",
-		`model="` ~ escapeLabelValue(model) ~ `"`, usd);
-}
-
-/// Escape a label value per the Prometheus text format: `\`, `"` and newline.
-private string escapeLabelValue(string value) nothrow
-{
-	auto result = appender!string;
-	foreach (c; value)
-	{
-		switch (c)
-		{
-		case '\\':
-			result ~= `\\`;
-			break;
-		case '"':
-			result ~= `\"`;
-			break;
-		case '\n':
-			result ~= `\n`;
-			break;
-		default:
-			result ~= c;
-		}
-	}
-	return result[];
+		`model="` ~ escapeLabel(model) ~ `"`, usd);
 }
 
 // `format` is not nothrow by type, though formatting an int cannot fail.
@@ -199,6 +175,29 @@ void recordLeadership(bool isLeader) nothrow
 {
 	setGauge("controller_is_leader", "1 when this replica holds the leader Lease, else 0.", "",
 		isLeader ? 1 : 0);
+}
+
+/// Add `amount` tokens to `agent_tokens_total` for a model, reasoning level and
+/// direction (in, out, cache_read or cache_write). Zero amounts create no series.
+void recordAgentTokens(string model, string reasoning, string direction, double amount) nothrow
+{
+	if (amount <= 0)
+		return;
+	addCounter("agent_tokens_total", "Agent CLI tokens per run, by model, reasoning level and direction.",
+		`model="` ~ escapeLabel(model) ~ `",reasoning="` ~ escapeLabel(reasoning) ~ `",direction="` ~ direction ~ `"`,
+		amount);
+}
+
+private string escapeLabel(string value) nothrow
+{
+	string escaped;
+	foreach (c; value)
+	{
+		if (c == '\\' || c == '"' || c == '\n')
+			escaped ~= '\\';
+		escaped ~= c == '\n' ? 'n' : c;
+	}
+	return escaped;
 }
 
 private void addCounter(string name, string help, string labels, double amount = 1) nothrow
@@ -460,4 +459,28 @@ unittest // recordAgentCost refuses a model name holding a line break
 	recordAgentCost("a\rb", 0.25);
 
 	renderMetrics().should.not.contain("agent_cost_usd_total{");
+}
+
+unittest // recordAgentTokens adds the amount, keeps directions apart and skips zero
+{
+	resetMetrics();
+
+	recordAgentTokens("m1", "none", "in", 5);
+	recordAgentTokens("m1", "none", "in", 7);
+	recordAgentTokens("m1", "none", "cache_read", 0);
+
+	const text = renderMetrics();
+
+	text.should.contain("# TYPE agent_tokens_total counter");
+	text.should.contain(`agent_tokens_total{model="m1",reasoning="none",direction="in"} 12`);
+	text.should.not.contain("cache_read");
+}
+
+unittest // a newline in a model name is escaped as backslash-n and cannot start a new line
+{
+	resetMetrics();
+
+	recordAgentTokens("m1\ninjected 1", "none", "in", 3);
+
+	renderMetrics().should.contain(`agent_tokens_total{model="m1\ninjected 1",reasoning="none",direction="in"} 3`);
 }

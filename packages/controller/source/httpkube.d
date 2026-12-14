@@ -277,7 +277,7 @@ final class HttpKubeClient : KubeClient, LeaseClient, AgentInformerClient, Model
 			config.maxOutputBytes);
 		const courierLog = hasContainer(pod, courierContainerName)
 			? getText(podLogUrl(ns, podName, courierContainerName), "courier logs for " ~ podName) : "";
-		return PodResult(agentExitCode(pod), log, courierLog);
+		return PodResult(agentExitCode(pod), log, courierLog, terminationNote(pod));
 	}
 
 	override string secretValue(string ns, string name, string key)
@@ -476,6 +476,57 @@ final class HttpKubeClient : KubeClient, LeaseClient, AgentInformerClient, Model
 				return cast(int) code.get!long;
 		}
 		return 0;
+	}
+
+	/// Why the pod ended, from the pod object: an `Evicted` pod's reason and message, or an
+	/// `agent` container killed as `OOMKilled` with its memory limit. Empty otherwise.
+	private string terminationNote(Json pod)
+	{
+		if (pod.type != Json.Type.object)
+			return "";
+		const podStatus = child(pod, "status");
+		if (podStatus.type == Json.Type.object && jsonString(podStatus, "reason") == "Evicted")
+			return "Evicted: " ~ jsonString(podStatus, "message");
+		if (podStatus.type != Json.Type.object || child(podStatus, "containerStatuses").type != Json.Type.array)
+			return "";
+		foreach (container; child(podStatus, "containerStatuses").get!(Json[]))
+		{
+			if (container.type != Json.Type.object || jsonString(container, "name") != agentContainerName)
+				continue;
+			const terminated = child(child(container, "state"), "terminated");
+			if (jsonString(terminated, "reason") != "OOMKilled")
+				continue;
+			const limit = agentMemoryLimit(pod);
+			return limit.length ? "OOMKilled (memory limit " ~ limit ~ ")" : "OOMKilled";
+		}
+		return "";
+	}
+
+	private string agentMemoryLimit(Json pod)
+	{
+		const containers = child(child(pod, "spec"), "containers");
+		if (containers.type != Json.Type.array)
+			return "";
+		foreach (container; containers.get!(Json[]))
+			if (container.type == Json.Type.object && jsonString(container, "name") == agentContainerName)
+				return jsonString(child(child(container, "resources"), "limits"), "memory");
+		return "";
+	}
+
+	private static Json child(Json object, string key)
+	{
+		if (object.type != Json.Type.object)
+			return Json.undefined;
+		auto value = key in object;
+		return value is null ? Json.undefined : *value;
+	}
+
+	private static string jsonString(Json object, string key)
+	{
+		if (object.type != Json.Type.object)
+			return "";
+		const value = child(object, key);
+		return value.type == Json.Type.string ? value.get!string : "";
 	}
 
 	private int send(HTTPMethod method, string url, Json body, string contentType, int[] okCodes)
