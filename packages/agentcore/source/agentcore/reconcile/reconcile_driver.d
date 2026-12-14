@@ -30,8 +30,8 @@ import agentcore.kube.jsonbody : batchCleanupAttemptsPatch, addFinalizerPatch, b
 	statusPatch;
 import agentcore.kube.kubeclient : KubeClient, NotFound, PodResult;
 import agentcore.reconcile.prune : agentsToPrune;
-import agentcore.reconcile.reconcile : ActionKind, BatchRun, killedWithoutUsageReason, batchPolled, batchTimedOut, cancelsBatch,
-	agentCliFailed, coherentExitCode, decide, Decision, JobOutcome, JobState;
+import agentcore.reconcile.reconcile : ActionKind, BatchRun, batchPolled, batchTimedOut, cancelsBatch,
+	agentCliFailed, classifyFailure, coherentExitCode, decide, Decision, JobOutcome, JobState, killedWithoutUsageReason;
 import agentcore.core.types : Phase;
 import agentcore.vendors.select : agentForModel;
 import agentcore.output.event : EventSource;
@@ -74,6 +74,8 @@ struct ReconcileEffect
 	string podModel;
 	double podCpuCores = 0;
 	double podMemoryBytes = 0;
+	/// The `reason` class of a failed run (see `classifyFailure`); empty when it did not fail.
+	string failureClass;
 }
 
 /// Reconcile a read-only view of an Agent (e.g. an informer-cached one): works on a shallow copy
@@ -145,13 +147,15 @@ ReconcileEffect reconcileAgent(KubeClient client, string ns, Agent agent, string
 
 	const fallbackAvailable = modelFallbackAvailable(client, ns, agent, outcome, run);
 
-	return run.apply(decide(phase, refsResolved, observesJob, outcome, atCapacity,
+	auto effect = run.apply(decide(phase, refsResolved, observesJob, outcome, atCapacity,
 		run.station.spec.concurrencyPolicy,
 		runViolation(agent, run.definition.spec, run.station.spec.template_, batchConfig.providers !is null,
 			realtimeConfig.enabled),
 		BatchRun(run.definition.spec.execution == Execution.batch, agent.status.batchId,
 			agent.status.batchFallback, awaitingFallbackJob),
 		fallbackAvailable));
+	effect.failureClass = outcome.failureClass;
+	return effect;
 }
 
 /// Whether a failed run may restart on a fallback model: its agent CLI failed, it is not
@@ -640,9 +644,11 @@ private JobOutcome observeJob(KubeClient client, string ns, string jobName)
 	try
 		outcome = client.jobOutcome(ns, jobName);
 	catch (NotFound)
-		return JobOutcome(JobState.failed, 0, runRecordUnavailable, "");
+		return JobOutcome(JobState.failed, 0, runRecordUnavailable, "", "", "", false, "infrastructure");
 	if (outcome.state != JobState.running)
 		enrichFromPod(client, ns, jobName, outcome);
+	if (outcome.state == JobState.failed && outcome.failureClass.length == 0)
+		outcome.failureClass = classifyFailure(outcome.reason, outcome.exitCode, false);
 	return outcome;
 }
 
@@ -662,6 +668,8 @@ private void enrichFromPod(KubeClient client, string ns, string jobName, ref Job
 		const pod = client.podResult(ns, podName);
 		outcome.agentFailed = outcome.state == JobState.failed && agentCliFailed(pod.exitCode, outcome.reason);
 		outcome.exitCode = coherentExitCode(outcome.state, pod.exitCode);
+		if (outcome.state == JobState.failed)
+			outcome.failureClass = classifyFailure(outcome.reason, pod.exitCode, pod.infrastructureFailure);
 		outcome.output = pod.log;
 		outcome.killReason = pod.killReason;
 		outcome.killedWithoutUsage = killedWithoutUsageReason(outcome);
@@ -1597,6 +1605,33 @@ unittest
 
 	client.statusPatches[0]["status"]["phase"].get!string.should.equal("Failed");
 	client.statusPatches[0]["status"]["failureReason"].get!string.should.equal(runRecordUnavailable);
+}
+
+unittest // a garbage-collected Job classifies as infrastructure and a failed Job with a garbage-collected pod classifies from the Job outcome
+{
+	auto missingJobClient = new FakeKubeClient;
+	missingJobClient.jobMissing = true;
+	missingJobClient.station.metadata.name = "stn";
+
+	auto missingPodTimeoutClient = new FakeKubeClient;
+	missingPodTimeoutClient.outcome = JobOutcome(JobState.failed, 1, "DeadlineExceeded", "");
+	missingPodTimeoutClient.podNameValue = "";
+	missingPodTimeoutClient.station.metadata.name = "stn";
+
+	auto missingPodAgentClient = new FakeKubeClient;
+	missingPodAgentClient.outcome = JobOutcome(JobState.failed, 1, "BackoffLimitExceeded", "");
+	missingPodAgentClient.podNameValue = "";
+	missingPodAgentClient.station.metadata.name = "stn";
+
+	const missingJobEffect = reconcileAgent(missingJobClient, "ai-agents", runningAgent("run-gc-job"), "img",
+		"2026-06-22T12:00:00Z", null);
+	const missingPodTimeoutEffect = reconcileAgent(missingPodTimeoutClient, "ai-agents", runningAgent("run-gc-pod"),
+		"img", "2026-06-22T12:00:00Z", null);
+	const missingPodAgentEffect = reconcileAgent(missingPodAgentClient, "ai-agents", runningAgent("run-gc-pod-agent"),
+		"img", "2026-06-22T12:00:00Z", null);
+
+	[missingJobEffect.failureClass, missingPodTimeoutEffect.failureClass, missingPodAgentEffect.failureClass]
+		.should.equal(["infrastructure", "timeout", "agent"]);
 }
 
 unittest

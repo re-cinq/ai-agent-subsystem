@@ -33,6 +33,7 @@ struct PodResult
 	/// `Evicted: <message>`. Empty when the pod gives no such reason.
 	string terminationNote;
 	string killReason; /// "oom" or "evicted" when the kubelet ended the pod, else ""
+	bool infrastructureFailure; /// the pod failed for lack of a precondition: OOM, eviction, image pull, credentials, init
 }
 
 /// The Kubernetes operations the reconcile driver needs, behind an interface so
