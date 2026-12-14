@@ -36,12 +36,12 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 	case ActionKind.replaceRun:
 	case ActionKind.replaceWithBatch:
 		recordRunQueued(secondsBetween(agent.metadata.creationTimestamp, now));
-		recordRunFailure("preempted");
+		recordRunFailure("preempted", "infrastructure");
 		recordRunKilledWithoutUsage("cancelled");
 		break;
 	case ActionKind.failMissingRef:
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
-		recordRunFailure("missing_ref");
+		recordRunFailure("missing_ref", "infrastructure");
 		break;
 	case ActionKind.complete:
 	case ActionKind.batchTimeoutFail:
@@ -50,7 +50,7 @@ void recordRunEffect(const Agent agent, const ReconcileEffect effect, string now
 		recordRunCompleted(cast(string) effect.decision.phase, effect.decision.exitCode);
 		recordRunDuration(cast(string) effect.decision.phase, secondsBetween(agent.status.startedAt, now));
 		if (effect.decision.failureReason.length)
-			recordRunFailure(effect.decision.phase == Phase.failed ? "job_failed" : "output_unavailable");
+			recordRunFailure(effect.decision.phase == Phase.failed ? "job_failed" : "output_unavailable", failureReasonClass(effect));
 		if (effect.decision.killedWithoutUsage.length)
 			recordRunKilledWithoutUsage(effect.decision.killedWithoutUsage);
 		break;
@@ -79,6 +79,15 @@ void recordUsage(string output) nothrow
 	catch (Exception)
 	{
 	}
+}
+
+/// The reason class of a run that ended with a failure: a timed-out batch is a timeout,
+/// otherwise the class the reconcile read from the Job and its pod, and `agent` when none.
+private string failureReasonClass(const ReconcileEffect effect) nothrow
+{
+	if (effect.decision.kind == ActionKind.batchTimeoutFail)
+		return "timeout";
+	return effect.failureClass.length ? effect.failureClass : "agent";
 }
 
 /// Seconds from one RFC3339 timestamp to another; 0 when either is missing or
@@ -126,7 +135,7 @@ unittest
 	text.should.contain(`controller_run_queue_seconds_bucket{le="8"} 1`);
 	text.should.contain(`controller_runs_completed_total{phase="Failed",exit_code="1"} 1`);
 	text.should.contain(`controller_run_duration_seconds_sum{phase="Failed"} 600`);
-	text.should.contain(`controller_run_failures_total{kind="job_failed"} 1`);
+	text.should.contain(`controller_run_failures_total{kind="job_failed",reason="agent"} 1`);
 }
 
 unittest
@@ -147,8 +156,8 @@ unittest
 
 	text.should.contain(`controller_runs_completed_total{phase="Failed",exit_code="0"} 1`);
 	text.should.not.contain("controller_run_duration_seconds_count");
-	text.should.contain(`controller_run_failures_total{kind="missing_ref"} 1`);
-	text.should.contain(`controller_run_failures_total{kind="preempted"} 1`);
+	text.should.contain(`controller_run_failures_total{kind="missing_ref",reason="infrastructure"} 1`);
+	text.should.contain(`controller_run_failures_total{kind="preempted",reason="infrastructure"} 1`);
 	text.should.contain(`agent_runs_killed_without_usage_total{reason="cancelled"} 1`);
 	text.should.contain("controller_run_queue_seconds_count 1");
 }
@@ -182,6 +191,23 @@ unittest // malformed lines and a non-object modelUsage record no cost
 	resetMetrics();
 	recordUsage("not json\n{\"type\":\"result\",\"modelUsage\":3}\n{\"type\":\"result\",\"modelUsage\":{\"m\":{\"costUSD\":\"x\"}}}");
 	renderMetrics().should.not.contain("agent_cost_usd_total");
+}
+
+unittest // a timed-out batch and a Job classed as timed out both record reason="timeout"
+{
+	resetMetrics();
+	Agent agent;
+	agent.status.startedAt = "2026-10-09T10:00:00Z";
+
+	recordRunEffect(agent, ReconcileEffect(false, "", Decision(ActionKind.batchTimeoutFail, Phase.failed, 1,
+		"batch timed out")), "2026-10-09T11:00:00Z");
+	auto timeoutEffect = ReconcileEffect(false, "", Decision(ActionKind.complete, Phase.failed, 124,
+		"BackoffLimitExceeded"));
+	timeoutEffect.failureClass = "timeout";
+	recordRunEffect(agent, timeoutEffect, "2026-10-09T11:00:00Z");
+
+	const text = renderMetrics();
+	text.should.contain(`controller_run_failures_total{kind="job_failed",reason="timeout"} 2`);
 }
 
 unittest // a run that ended killed without usage counts agent_runs_killed_without_usage_total by reason
