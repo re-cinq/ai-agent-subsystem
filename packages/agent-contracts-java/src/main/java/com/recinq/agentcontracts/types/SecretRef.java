@@ -21,6 +21,12 @@ public class SecretRef {
     @JsonProperty("ref")
     private String ref;
 
+    /**
+     * The Secret in the run's namespace that holds the key: agent-secrets, or a name that starts with agent-secrets-. Empty means agent-secrets. An entry of resources.secrets or of an Agent's secrets takes it; an MCP server's env does not.
+     */
+    @JsonProperty("secret")
+    private String secret;
+
     public String getName() {
         return name;
     }
@@ -37,23 +43,33 @@ public class SecretRef {
         this.ref = ref;
     }
 
+    public String getSecret() {
+        return secret;
+    }
+
+    public void setSecret(String secret) {
+        this.secret = secret;
+    }
+
     @Override
     public boolean equals(Object other) {
         return other instanceof SecretRef that
             && Objects.equals(name, that.name)
-            && Objects.equals(ref, that.ref);
+            && Objects.equals(ref, that.ref)
+            && Objects.equals(secret, that.secret);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(name, ref);
+        return Objects.hash(name, ref, secret);
     }
 
     @Override
     public String toString() {
         return "SecretRef{"
             + "name=" + name + ", "
-            + "ref=" + ref
+            + "ref=" + ref + ", "
+            + "secret=" + secret
             + "}";
     }
 }

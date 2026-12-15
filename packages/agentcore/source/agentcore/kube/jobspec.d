@@ -21,6 +21,7 @@ import agentcore.crds.enums : Execution, SinkType;
 import agentcore.crds.repo_ref : RepoRef;
 import agentcore.crds.input_file : InputFile;
 import agentcore.crds.mcp_server : credentials;
+import agentcore.crds.secret_ref : defaultSecretName, secretNameOf, secretsViolation;
 import agentcore.crds.station : Station;
 import agentcore.crds.serialization : toJson;
 import agentcore.vendors.select : agentForModel, agentSetupForModel;
@@ -86,11 +87,11 @@ enum jobTtlSeconds = 3600;
 enum agentUid = 1000;
 enum agentGid = 1000;
 
-/// The single namespace Secret the controller reads run credentials from. Each
-/// `resources.secrets[].ref` is a key inside it (e.g. ANTHROPIC_API_KEY); the
-/// operator creates the Secret out-of-band and kubelet resolves the keyRef at pod
-/// start, so the controller needs no Secret read permission.
-enum agentSecretName = "agent-secrets";
+/// The namespace Secret run credentials come from. Each `resources.secrets[].ref` is a key
+/// inside it (e.g. ANTHROPIC_API_KEY), unless the entry names another agent Secret
+/// (`secret`, `agent-secrets-<suffix>`); the operator creates the Secrets out-of-band and
+/// kubelet resolves the keyRef at pod start, so the controller needs no Secret read permission.
+enum agentSecretName = defaultSecretName;
 
 /// The recipe a run executes: the definition's spec with the Agent's own values winning over
 /// the recipe's, so the vendor choice, the request or CLI model, the init's env and the
@@ -166,6 +167,8 @@ Json buildJob(Agent agent, Station station, AgentDefinition definition, string a
 	auto recipe = runRecipe(agent, definition.spec);
 	const violation = templateViolation(station.spec.template_, recipe);
 	enforce(violation.length == 0, violation);
+	const unreadable = secretsViolation(recipe.resources.secrets);
+	enforce(unreadable.length == 0, unreadable);
 	const prompt = renderPrompt(recipe.prompt, agent.spec.parameters);
 	// The conversation to continue rides into the argv: the adapter decides whether it
 	// is a flag or a subcommand, and adds a pin when its CLI supports one.
@@ -791,11 +794,11 @@ private Json literalEnv(string name, string value)
 	return Json(entry);
 }
 
-/// An env entry resolving `key` of the agent-secrets Secret at pod start.
-private Json secretEnv(string name, string key, bool optional = false)
+/// An env entry resolving `key` of the Secret `secretName` at pod start.
+private Json secretEnv(string name, string key, bool optional = false, string secretName = agentSecretName)
 {
 	Json[string] keyRef;
-	keyRef["name"] = Json(agentSecretName);
+	keyRef["name"] = Json(secretName);
 	keyRef["key"] = Json(key);
 	keyRef["optional"] = Json(optional);
 	Json[string] from;
@@ -913,9 +916,9 @@ private Json runEnv(Agent agent, Station station, AgentDefinitionSpec recipe,
 		env ~= Json(entry);
 	}
 
-	void secretVar(string name, string key, bool optional = false)
+	void secretVar(string name, string key, bool optional = false, string secretName = agentSecretName)
 	{
-		env ~= secretEnv(name, key, optional);
+		env ~= secretEnv(name, key, optional, secretName);
 	}
 
 	// An http sink's `headers_secret` names a key in the agent-secrets Secret holding the
@@ -1064,7 +1067,7 @@ private Json runEnv(Agent agent, Station station, AgentDefinitionSpec recipe,
 	foreach (secret; recipe.resources.secrets)
 		if (!isReservedEnvName(secret.name) && secret.name !in secretsInjected)
 		{
-			secretVar(secret.name, secret.ref_, secret.name == provider.vendorKey);
+			secretVar(secret.name, secret.ref_, secret.name == provider.vendorKey, secretNameOf(secret));
 			secretsInjected[secret.name] = true;
 		}
 	// The controller cannot read the agent-secrets Secret, so a vendor with a provider hook
@@ -1219,6 +1222,16 @@ version (unittest)
 			if (entry["name"].get!string == name && ("valueFrom" in entry)
 				&& ("secretKeyRef" in entry["valueFrom"]))
 				return entry["valueFrom"]["secretKeyRef"]["key"].get!string;
+		return "";
+	}
+
+	/// The Secret the container's env reads `name` from, or "".
+	private string envSecretName(Json container, string name)
+	{
+		foreach (entry; container["env"].get!(Json[]))
+			if (entry["name"].get!string == name && ("valueFrom" in entry)
+				&& ("secretKeyRef" in entry["valueFrom"]))
+				return entry["valueFrom"]["secretKeyRef"]["name"].get!string;
 		return "";
 	}
 
@@ -2507,6 +2520,60 @@ unittest // a gpt-5-codex run with secret OPENAI_API_KEY=openai-key also gets CO
 
 	envSecretKey(agentContainer(buildJob(agent, station, definition, "img")), "CODEX_API_KEY")
 		.should.equal("openai-key");
+}
+
+unittest // a recipe secret NPM_TOKEN=npm-token that names the Secret agent-secrets-acme-shop is read from that Secret, and one that names none from agent-secrets
+{
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	definition.spec.resources.secrets ~= SecretRef("NPM_TOKEN", "npm-token", "agent-secrets-acme-shop");
+
+	auto container = agentContainer(buildJob(agent, station, definition, "img"));
+
+	envSecretName(container, "NPM_TOKEN").should.equal("agent-secrets-acme-shop");
+	envSecretKey(container, "NPM_TOKEN").should.equal("npm-token");
+	envSecretName(container, "ANTHROPIC_API_KEY").should.equal("agent-secrets");
+}
+
+unittest // an Agent's own secret NPM_TOKEN=npm-token that names the Secret agent-secrets-acme-shop is read from that Secret
+{
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	agent.spec.secrets = [SecretRef("NPM_TOKEN", "npm-token", "agent-secrets-acme-shop")];
+
+	auto container = agentContainer(buildJob(agent, station, definition, "img"));
+
+	envSecretName(container, "NPM_TOKEN").should.equal("agent-secrets-acme-shop");
+	envSecretKey(container, "NPM_TOKEN").should.equal("npm-token");
+}
+
+unittest // a gpt-5-codex run whose OPENAI_API_KEY secret names the Secret agent-secrets-acme-shop gets its CODEX_API_KEY copy from that Secret too
+{
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	definition.spec.model = "gpt-5-codex";
+	definition.spec.resources.secrets = [SecretRef("OPENAI_API_KEY", "openai-key", "agent-secrets-acme-shop")];
+
+	envSecretName(agentContainer(buildJob(agent, station, definition, "img")), "CODEX_API_KEY")
+		.should.equal("agent-secrets-acme-shop");
+}
+
+unittest // a run whose secret names the Secret controller-token builds no Job and says which entry
+{
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	agent.spec.secrets = [SecretRef("NPM_TOKEN", "npm-token", "controller-token")];
+
+	({ buildJob(agent, station, definition, "img"); }).should.throwAnyException.withMessage.equal(
+		`secrets entry "NPM_TOKEN" names the Secret "controller-token": a run reads only agent-secrets and Secrets named agent-secrets-<suffix>`);
 }
 
 unittest // a gpt-5-codex run with its own CODEX_API_KEY=codex-key secret keeps one CODEX_API_KEY entry from codex-key

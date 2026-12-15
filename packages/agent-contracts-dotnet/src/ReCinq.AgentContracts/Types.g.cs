@@ -493,6 +493,13 @@ public sealed class SecretRef
     /// </summary>
     [JsonPropertyName("ref")]
     public required string Ref { get; set; }
+
+    /// <summary>
+    /// The Secret in the run's namespace that holds the key: agent-secrets, or a name that starts with agent-secrets-. Empty means agent-secrets. An entry of resources.secrets or of an Agent's secrets takes it; an MCP server's env does not.
+    /// </summary>
+    [JsonPropertyName("secret")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Secret { get; set; }
 }
 
 public sealed class McpHeader

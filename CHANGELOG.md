@@ -6,6 +6,10 @@ the npm package versions.
 
 ## Unreleased
 
+### Added
+
+- **A `secrets` entry can name the Secret it reads.** An entry of an AgentDefinition's `resources.secrets` or of an Agent's `secrets` takes an optional `secret`, the name of a Secret in the run's namespace: `agent-secrets` when left out, or a name that starts with `agent-secrets-`, such as one Secret per repository. The kubelet resolves the key at pod start, so the controller still reads no Secret. An entry that names any other Secret fails the Agent with the entry's name, and an MCP server's `env` entry that sets `secret` is refused. The ModelCatalog and batch execution read `agent-secrets` alone and skip a vendor key that sits in another Secret. `SecretRef` gains `secret` in every contract package.
+
 ## v0.22.0
 
 ### Added
