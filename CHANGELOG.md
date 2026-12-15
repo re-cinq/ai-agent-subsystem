@@ -6,6 +6,8 @@ the npm package versions.
 
 ## Unreleased
 
+## v0.22.0
+
 ### Added
 
 - **`/metrics` counts each run's model cost at list price.** `agent_cost_usd_total{model}` adds the `costUSD` each model reports in a finished run's final usage report, batch runs included. Only Claude reports a cost; Gemini and Codex runs add nothing rather than zero. `agent_tokens_total` now also counts only the final report, which already sums the whole session. (#398)
