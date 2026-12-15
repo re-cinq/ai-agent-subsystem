@@ -128,6 +128,9 @@ type SecretRef struct {
 
 	// Allowlisted secret-store key.
 	Ref string `json:"ref"`
+
+	// The Secret in the run's namespace that holds the key: agent-secrets, or a name that starts with agent-secrets-. Empty means agent-secrets. An entry of resources.secrets or of an Agent's secrets takes it; an MCP server's env does not.
+	Secret string `json:"secret,omitempty"`
 }
 
 // DeepCopyInto copies the receiver into out. in must be non-nil.

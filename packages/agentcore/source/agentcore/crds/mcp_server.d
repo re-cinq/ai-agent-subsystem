@@ -166,6 +166,8 @@ string mcpViolation(in McpServer[] servers, string vendor) @safe pure
 				return where ~ "env \"" ~ var.name ~ "\" is not a valid variable name";
 			if (envNames.canFind(var.name))
 				return where ~ "sets env \"" ~ var.name ~ "\" twice";
+			if (var.secret.length)
+				return where ~ "env \"" ~ var.name ~ "\" names a Secret, which only a resources.secrets entry takes";
 			envNames ~= var.name;
 		}
 		foreach (credential; credentials(server))
@@ -299,4 +301,12 @@ version (unittest) import fluent.asserts;
 		"",
 		"",
 	]);
+}
+
+@safe unittest // a stdio server's env entry that names a Secret is refused: only resources.secrets takes one
+{
+	import fluent.asserts;
+
+	mcpViolation([McpServer("t", McpTransport.stdio, "c", null, "", "", [], [SecretRef("TOKEN", "k", "agent-secrets-acme-shop")])], "claude")
+		.should.equal(`resources.mcp_servers "t" env "TOKEN" names a Secret, which only a resources.secrets entry takes`);
 }

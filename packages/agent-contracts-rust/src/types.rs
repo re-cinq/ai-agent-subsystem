@@ -441,6 +441,9 @@ pub struct SecretRef {
     /// Allowlisted secret-store key.
     #[serde(rename = "ref")]
     pub r#ref: String,
+    /// The Secret in the run's namespace that holds the key: agent-secrets, or a name that starts with agent-secrets-. Empty means agent-secrets. An entry of resources.secrets or of an Agent's secrets takes it; an MCP server's env does not.
+    #[serde(rename = "secret", default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

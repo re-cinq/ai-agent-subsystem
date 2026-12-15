@@ -151,6 +151,9 @@ class SecretRef(_Model):
     ref: str = Field(alias="ref")
     """Allowlisted secret-store key."""
 
+    secret: str | None = Field(default=None, alias="secret")
+    """The Secret in the run's namespace that holds the key: agent-secrets, or a name that starts with agent-secrets-. Empty means agent-secrets. An entry of resources.secrets or of an Agent's secrets takes it; an MCP server's env does not."""
+
 
 
 class McpHeader(_Model):

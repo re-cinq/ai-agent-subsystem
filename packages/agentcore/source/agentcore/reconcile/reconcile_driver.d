@@ -24,7 +24,7 @@ import std.array : join;
 import agentcore.core.prompt : renderPrompt;
 import agentcore.core.vendor : vendorOf;
 import agentcore.crds.enums : BatchTimeoutAction, Execution;
-import agentcore.crds.secret_ref : SecretRef;
+import agentcore.crds.secret_ref : SecretRef, defaultSecretName, secretNameOf, secretsViolation;
 import agentcore.kube.jobspec : agentSecretName;
 import agentcore.kube.jsonbody : batchCleanupAttemptsPatch, addFinalizerPatch, batchSubmittedPatch, labelsPatch, removeFinalizerPatch,
 	statusPatch;
@@ -567,6 +567,7 @@ private string runViolation(const Agent agent, const AgentDefinitionSpec recipe,
 		realtimeViolation(recipe),
 		resumeViolation(agent.spec.resumeSession, recipe),
 		deliveryViolation(agent, recipe),
+		buildsPod ? secretsViolation(recipe.resources.secrets ~ agent.spec.secrets) : "",
 		recipe.execution == Execution.realtime && !realtimeEnabled ? realtimeDisabledReason : "",
 		buildsPod ? templateViolation(stationTemplate, recipe) : "",
 	].find!(violation => violation.length > 0);
@@ -612,11 +613,12 @@ private string resumeViolation(string session, const AgentDefinitionSpec recipe)
 	return "";
 }
 
-/// The agent-secrets key the `resources.secrets` entry named `env` points at, or "".
+/// The agent-secrets key the `resources.secrets` entry named `env` points at, or "". An entry
+/// that names another Secret is not one: the controller reads agent-secrets alone.
 private string secretRefFor(const SecretRef[] secrets, string env) @safe pure nothrow
 {
 	foreach (secret; secrets)
-		if (secret.name == env)
+		if (secret.name == env && secretNameOf(secret) == defaultSecretName)
 			return secret.ref_;
 	return "";
 }
@@ -1344,6 +1346,24 @@ unittest // a Station template with hostNetwork fails the Agent Pending with the
 		.should.equal(["Failed", "Station template must not enable hostNetwork on an agent run pod"]);
 }
 
+unittest // an Agent whose secret names the Secret controller-token fails Pending with the reason, with no Job
+{
+	import agentcore.crds.secret_ref : SecretRef;
+
+	auto client = new FakeKubeClient;
+	client.station.metadata.name = "stn";
+	client.station.spec.agentDefRef = "def";
+	client.station.spec.template_ = parseJsonString(`{"spec":{"containers":[{"name":"agent","image":"node:22"}]}}`);
+	auto agent = pendingAgent("run-9", "stn");
+	agent.spec.secrets = [SecretRef("NPM_TOKEN", "npm-token", "controller-token")];
+
+	reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T12:00:00Z", null);
+
+	client.createdJobs.length.should.equal(0);
+	[client.statusPatches[0]["status"]["phase"].get!string, client.statusPatches[0]["status"]["failureReason"].get!string]
+		.should.equal(["Failed", `secrets entry "NPM_TOKEN" names the Secret "controller-token": a run reads only agent-secrets and Secrets named agent-secrets-<suffix>`]);
+}
+
 unittest // a batch recipe without a fallback Job is not held to its Station's template
 {
 	auto client = new FakeKubeClient;
@@ -1734,6 +1754,23 @@ unittest // pending claude batch agent without an ANTHROPIC_API_KEY secret entry
 {
 	auto client = batchClient("claude-sonnet-4-6");
 	client.definition.spec.resources.secrets = null;
+	auto providers = FakeBatchProviders(new FakeBatchProvider);
+
+	reconcileAgent(client, "ai-agents", pendingAgent("run-b", "stn"), "img", "2026-06-22T12:00:00Z", null,
+		BatchConfig(&providers.make));
+
+	providers.provider.submitted.length.should.equal(0);
+	client.statusPatches.should.equal([parseJsonString(`{"status":{"phase":"Failed",
+		"failureReason":"batch execution needs a resources.secrets entry named ANTHROPIC_API_KEY",
+		"completedAt":"2026-06-22T12:00:00Z"}}`)]);
+}
+
+unittest // pending claude batch agent whose ANTHROPIC_API_KEY entry names the Secret agent-secrets-acme-shop goes Failed: the controller reads agent-secrets alone
+{
+	import agentcore.crds.secret_ref : SecretRef;
+
+	auto client = batchClient("claude-sonnet-4-6");
+	client.definition.spec.resources.secrets = [SecretRef("ANTHROPIC_API_KEY", "anthropic-key", "agent-secrets-acme-shop")];
 	auto providers = FakeBatchProviders(new FakeBatchProvider);
 
 	reconcileAgent(client, "ai-agents", pendingAgent("run-b", "stn"), "img", "2026-06-22T12:00:00Z", null,

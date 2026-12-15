@@ -214,6 +214,11 @@ spec:
                       ref:
                         type: string
                         description: "Allowlisted secret-store key."
+                      secret:
+                        type: string
+                        pattern: "^agent-secrets(-[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+                        maxLength: 253
+                        description: "The Secret in the run's namespace that holds the key: agent-secrets, or a name that starts with agent-secrets-. Empty means agent-secrets. An entry of resources.secrets or of an Agent's secrets takes it; an MCP server's env does not."
                 env:
                   type: array
                   description: "Environment values for this run, such as ones derived from its inputs; an entry replaces the AgentDefinition's resources.env entry of the same name, others are added."
@@ -478,6 +483,11 @@ spec:
                       ref:
                         type: string
                         description: "Allowlisted secret-store key."
+                      secret:
+                        type: string
+                        pattern: "^agent-secrets(-[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+                        maxLength: 253
+                        description: "The Secret in the run's namespace that holds the key: agent-secrets, or a name that starts with agent-secrets-. Empty means agent-secrets. An entry of resources.secrets or of an Agent's secrets takes it; an MCP server's env does not."
                 env:
                   type: array
                   description: "Environment values for this run, such as ones derived from its inputs; an entry replaces the AgentDefinition's resources.env entry of the same name, others are added."

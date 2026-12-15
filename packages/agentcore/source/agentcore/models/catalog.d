@@ -9,6 +9,7 @@ import agentcore.batch.provider : batchVendor, HttpTransport;
 import agentcore.core.env : envProvider, foundryProvider;
 import agentcore.core.vendor : Vendor, vendorOf;
 import agentcore.crds.agent_definition : AgentDefinition;
+import agentcore.crds.secret_ref : defaultSecretName, secretNameOf;
 import agentcore.crds.model_catalog : ModelCatalog, ModelCatalogStatus, ModelInfo, VendorModels;
 import agentcore.crds.serialization : toJson;
 import agentcore.kube.jobspec : agentSecretName;
@@ -139,6 +140,7 @@ VendorKey[] vendorKeys(AgentDefinition[] definitions)
 	auto keys = definitions
 		.map!(definition => definition.spec.resources.secrets)
 		.joiner
+		.filter!(secret => secretNameOf(secret) == defaultSecretName)
 		.map!(secret => listableVendors
 				.filter!(vendor => batchVendor(vendor).apiKeyEnv == secret.name)
 				.map!(vendor => VendorKey(vendor, secret.ref_)))
@@ -251,6 +253,14 @@ version (unittest)
 				: HttpResponse(401, `{"error":"invalid x-api-key"}`);
 		return HttpResponse(200, `{"data":[{"id":"gpt-5.1","object":"model"},{"id":"dall-e-3","object":"model"}]}`);
 	}
+}
+
+unittest // a key mapped under ANTHROPIC_API_KEY from the Secret agent-secrets-acme-shop is not listed: the controller reads agent-secrets alone
+{
+	vendorKeys([
+		definitionMapping([SecretRef("ANTHROPIC_API_KEY", "repo-key", "agent-secrets-acme-shop")]),
+		definitionMapping([SecretRef("ANTHROPIC_API_KEY", "team-a-key", "agent-secrets")]),
+	]).should.equal([VendorKey(Vendor.claude, "team-a-key")]);
 }
 
 unittest // keys mapped under ANTHROPIC_API_KEY and OPENAI_API_KEY by two definitions are listed once each, other envs ignored

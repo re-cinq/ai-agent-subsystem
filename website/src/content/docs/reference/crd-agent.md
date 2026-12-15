@@ -24,7 +24,7 @@ One run. It has a `spec` (your desired run) and a `status` (owned by the control
 | `repos` | [] object | Optional. Repositories to clone for this run, in the shape of the definition's `resources.repos`. When set they replace the definition's list. |
 | `conversation` | object | Optional. `{source, id, pin, headers_secret}` as in the definition's `resources.conversation`; each field set here wins over the definition's. |
 | `output` | object | Optional. `sinks` and `select` replace the definition's when set; a `watch` entry replaces the definition's watch of the same `event` (so a run can give a watch its own `upload`) and other events are added. |
-| `secrets` | [] object | Optional. `{name, ref}` entries such as per-run credentials; an entry replaces the definition's `resources.secrets` entry of the same `name`, others are added. |
+| `secrets` | [] object | Optional. `{name, ref, secret?}` entries such as per-run credentials, read from `agent-secrets` or from the `agent-secrets-<suffix>` Secret the entry names in `secret`; an entry replaces the definition's `resources.secrets` entry of the same `name`, others are added. |
 | `env` | [] object | Optional. `{name, value}` entries; an entry replaces the definition's `resources.env` entry of the same `name`, others are added. |
 
 The AgentDefinition is the reusable recipe; `repos`, `conversation`, `output`, `secrets` and `env` let

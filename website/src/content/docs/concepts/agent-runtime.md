@@ -419,7 +419,10 @@ strips leading slashes and refuses `..` members, so a bundle cannot write outsid
   (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, …) as an environment variable from a Kubernetes Secret
   (`AgentDefinition.spec.resources.secrets`). Each `secrets` entry `{name, ref}` becomes a container
   env var `name` sourced via `secretKeyRef` from a single namespace Secret named **`agent-secrets`**,
-  with `ref` as the key inside it (the operator creates that Secret out of band). Plain
+  with `ref` as the key inside it (the operator creates that Secret out of band). An entry that
+  sets `secret` reads its key from that Secret of the same namespace instead; its name must start
+  with `agent-secrets-`, which lets a host keep one Secret per repository and name it on each run's
+  Agent. Plain
   `resources.env` entries are injected as literal env vars. The supervisor inherits this environment
   and passes it to the agent CLI; it stages nothing itself.
 

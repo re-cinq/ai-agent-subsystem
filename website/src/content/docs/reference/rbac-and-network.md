@@ -20,7 +20,10 @@ The controller's ServiceAccount is granted exactly what reconciliation needs:
 - **Leases** (`coordination.k8s.io`): get, create, and patch — one Lease the
   replicas contend for so only the leader reconciles (see [leader election](../concepts/controller-lifecycle.md#leader-election)).
 The default install grants **no access to Secrets**: run pods receive provider keys through
-`secretKeyRef`, which the kubelet resolves.
+`secretKeyRef`, which the kubelet resolves. That holds for a `secrets` entry that names its own
+Secret too (`secret: agent-secrets-<suffix>`): the kubelet reads it, and the controller never does.
+A run pod can be given keys only of `agent-secrets` and of Secrets whose name starts with
+`agent-secrets-`, so name no other Secret of the namespace that way.
 
 ### Batch component (opt-in)
 
