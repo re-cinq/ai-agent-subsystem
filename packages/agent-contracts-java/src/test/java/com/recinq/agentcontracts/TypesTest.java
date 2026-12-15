@@ -94,7 +94,7 @@ class TypesTest {
         assertEquals(first.hashCode(), second.hashCode());
         assertNotEquals(first, other);
         assertFalse(first.equals("GITHUB_TOKEN"));
-        assertEquals("SecretRef{name=GITHUB_TOKEN, ref=github-token}", first.toString());
+        assertEquals("SecretRef{name=GITHUB_TOKEN, ref=github-token, secret=null}", first.toString());
         assertEquals(List.of("GITHUB_TOKEN"), List.of(first.getName()));
     }
 

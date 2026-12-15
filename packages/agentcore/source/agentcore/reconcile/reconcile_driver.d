@@ -567,7 +567,7 @@ private string runViolation(const Agent agent, const AgentDefinitionSpec recipe,
 		realtimeViolation(recipe),
 		resumeViolation(agent.spec.resumeSession, recipe),
 		deliveryViolation(agent, recipe),
-		buildsPod ? secretsViolation(recipe.resources.secrets ~ agent.spec.secrets) : "",
+		buildsPod ? secretsViolation(recipe.resources.secrets) : "",
 		recipe.execution == Execution.realtime && !realtimeEnabled ? realtimeDisabledReason : "",
 		buildsPod ? templateViolation(stationTemplate, recipe) : "",
 	].find!(violation => violation.length > 0);
