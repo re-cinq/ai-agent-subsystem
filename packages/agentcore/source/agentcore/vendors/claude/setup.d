@@ -28,8 +28,9 @@ immutable ClaudePackage[] claudePackages = [
 
 /// Put the Claude Code CLI on `~/.local/bin` in the shared HOME. The agent image
 /// bakes a pinned CLI at `claudeStageSource`, so the init copies that — no network,
-/// and every run of one image runs the same CLI. An image without a baked CLI
-/// downloads that same pinned release for its architecture and installs it only once
+/// and every run of one image runs the same CLI — when the requested version is the
+/// baked one. An image without a baked CLI, or a request for another version,
+/// downloads that release for its architecture and installs it only once
 /// its SHA-256 matches the pin, so no unverified script ever runs (#74). Either way
 /// the step is guarded by `command -v`, so a CLI already on PATH or an
 /// init-container retry is a no-op.
@@ -37,13 +38,16 @@ final class ClaudeSetup : AgentSetup, CliReport
 {
 	private string bakedCli;
 	private const(ClaudePackage)[] packages;
+	private string cliVersion;
 
 	/// `bakedCli` is where the image bakes its pinned CLI; `packages` are the
-	/// per-architecture releases the fallback may download.
-	this(string bakedCli = claudeStageSource, in ClaudePackage[] packages = claudePackages) @safe
+	/// per-architecture releases the fallback may download, of release `cliVersion`.
+	this(string bakedCli = claudeStageSource, in ClaudePackage[] packages = claudePackages,
+		string cliVersion = claudeCliVersion) @safe
 	{
 		this.bakedCli = bakedCli;
 		this.packages = packages;
+		this.cliVersion = cliVersion;
 	}
 
 	override string name() const @safe
@@ -77,16 +81,32 @@ fi
 		return [[
 			"bash", "-euo", "pipefail", "-c",
 			ensureSettings ~ `command -v claude >/dev/null 2>&1 && exit 0
+download="$HOME/.local/bin/claude.download"
+fail() { rm -f "$download"; echo "Claude CLI ` ~ cliVersion ~ `: $1" >&2; exit 1; }
 case "$(uname -m)" in` ~ architectures ~ `
   *) echo "no Claude CLI release for $(uname -m)" >&2; exit 1 ;;
-esac
+esac` ~ checksumFromManifest ~ `
 mkdir -p "$HOME/.local/bin"
-download="$HOME/.local/bin/claude.download"
-curl -fsSL -o "$download" "https://downloads.claude.ai/claude-code-releases/` ~ claudeCliVersion ~ `/$platform/claude"
-echo "$sha256  $download" | sha256sum -c - >/dev/null || { rm -f "$download"; exit 1; }
+curl -fsSL -o "$download" "https://downloads.claude.ai/claude-code-releases/` ~ cliVersion ~ `/$platform/claude" || fail "download failed"
+echo "$sha256  $download" | sha256sum -c - >/dev/null || fail "download does not match its checksum"
 chmod 0755 "$download"
 mv "$download" "$HOME/.local/bin/claude"`,
 		]];
+	}
+
+	/// The step lines that replace the compiled hash with the one the release's own
+	/// manifest lists for `$platform`; none for the compiled version, whose hash is pinned.
+	/// The manifest is flattened to one line so the platform's `{...}` object can be cut
+	/// out whatever the layout, and `"<platform>":` keeps `linux-x64` from matching
+	/// `linux-x64-musl`.
+	private string checksumFromManifest() const @safe
+	{
+		if (cliVersion == claudeCliVersion)
+			return "";
+		return `
+manifest=$(curl -fsSL "https://downloads.claude.ai/claude-code-releases/` ~ cliVersion ~ `/manifest.json") || fail "cannot fetch manifest.json"
+sha256=$(printf '%s' "$manifest" | tr -d ' \t\r\n' | grep -o '"'"$platform"'":{[^}]*}' | grep -o '"checksum":"[0-9a-f]\{64\}"' | cut -d'"' -f4 || true)
+printf '%s' "$sha256" | grep -qx '[0-9a-f]\{64\}' || fail "manifest.json lists no checksum for $platform"`;
 	}
 
 	override CliOrigin origin() const
@@ -103,13 +123,14 @@ mv "$download" "$HOME/.local/bin/claude"`,
 
 	private bool baked() const @safe
 	{
-		return bakedCli.exists;
+		return cliVersion == claudeCliVersion && bakedCli.exists;
 	}
 }
 
 version (unittest)
 {
 	import fluent.asserts;
+	import std.algorithm.iteration : filter;
 	import std.algorithm.searching : canFind;
 	import std.conv : octal;
 	import std.file : mkdirRecurse, readText, rmdirRecurse, setAttributes, symlink, tempDir, write;
@@ -143,14 +164,78 @@ version (unittest)
 		mkdirRecurse(box.bin);
 		mkdirRecurse(buildPath(box.root, "image"));
 
-		foreach (tool; ["bash", "sh", "mkdir", "cp", "chmod", "cat", "printf", "mv", "rm", "uname", "sha256sum"])
+		foreach (tool; ["bash", "sh", "mkdir", "cp", "chmod", "cat", "printf", "mv", "rm", "uname", "sha256sum", "sha512sum",
+			"grep", "tr", "cut", "head", "base64", "od", "sed"])
 			symlink(findExecutable(tool), buildPath(box.bin, tool));
 
-		// The release server, as far as the step can tell: it records the call and
-		// writes the `-o` file with a CLI reporting 9.9.9.
-		writeExecutable(buildPath(box.bin, "curl"), "#!/bin/sh\necho \"$@\" >> '" ~ box.curlLog ~ "'\n"
-			~ `while [ "$1" != "-o" ]; do shift; done; cp '` ~ fakeRelease(box) ~ `' "$2"` ~ "\n");
+		// The release server, as far as the step can tell: it records the call, serves each
+		// URL from `serve/`, hands out a CLI reporting 9.9.9 for any release binary, and
+		// answers every other URL with the 22 `curl -f` exits with on a 404.
+		writeExecutable(buildPath(box.bin, "curl"), "#!/bin/sh\necho \"$@\" >> '" ~ box.curlLog ~ `'
+out=
+url=
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-o) out="$2"; shift ;;
+		http*) url="$1" ;;
+	esac
+	shift
+done
+file='` ~ buildPath(box.root, "serve") ~ `'/"$(echo "$url" | tr '/:' '__')"
+case "$url" in
+	*/claude) [ -f "$file" ] || file='` ~ fakeRelease(box) ~ `' ;;
+esac
+[ -f "$file" ] || exit 22
+if [ -n "$out" ]; then cp "$file" "$out"; else cat "$file"; fi
+`);
 		return box;
+	}
+
+	enum otherClaudeVersion = "2.1.311";
+
+	/// Make the stand-in release server answer `url` with `document`.
+	void serve(in Sandbox box, string url, string document)
+	{
+		import std.array : replace;
+
+		const dir = buildPath(box.root, "serve");
+		mkdirRecurse(dir);
+		write(buildPath(dir, url.replace("/", "_").replace(":", "_")), document);
+	}
+
+	string manifestUrl(string cliVersion)
+	{
+		return "https://downloads.claude.ai/claude-code-releases/" ~ cliVersion ~ "/manifest.json";
+	}
+
+	/// The release manifest as the host publishes it, pretty-printed: every platform
+	/// except `omitted`, the musl builds and the other architecture with a wrong
+	/// checksum, and `checksum` for this host's own platform.
+	string manifestFor(string cliVersion, string checksum, string omitted = "")
+	{
+		import std.algorithm.iteration : filter, map;
+		import std.array : array, join, replicate;
+
+		const host = hostPlatform;
+		const wrong = "c".replicate(64);
+		const entries = ["linux-x64-musl", "linux-arm64-musl", "linux-x64", "linux-arm64", "darwin-arm64"]
+			.filter!(platform => platform != omitted)
+			.map!(platform => "    \"" ~ platform ~ "\": {\n      \"binary\": \"claude\",\n      \"checksum\": \""
+				~ (platform == host ? checksum : wrong) ~ "\",\n      \"size\": 230000000\n    }")
+			.array;
+		return "{\n  \"version\": \"" ~ cliVersion ~ "\",\n  \"platforms\": {\n" ~ entries.join(",\n") ~ "\n  }\n}\n";
+	}
+
+	string minified(string document)
+	{
+		import std.array : replace;
+
+		return document.replace("\n", "").replace("  ", "").replace(": ", ":");
+	}
+
+	string hostPlatform()
+	{
+		return execute(["uname", "-m"]).output.strip == "aarch64" ? "linux-arm64" : "linux-x64";
 	}
 
 	/// The CLI the stand-in release server hands out.
@@ -344,4 +429,88 @@ unittest
 	// The version is read from the installed CLI's own `--version` line.
 	auto claude = new ClaudeSetup("/nonexistent/baked/claude");
 	claude.versionCommand.should.equal(["claude", "--version"]);
+}
+
+unittest // claude 2.1.311 installs when the manifest lists the download's hash for this platform, pretty-printed or minified
+{
+	foreach (layout; ["pretty", "minified"])
+	{
+		auto box = sandbox("other-version-" ~ layout);
+		scope (exit)
+			rmdirRecurse(box.root);
+		const manifest = manifestFor(otherClaudeVersion, sha256Hex(fakeRelease(box)));
+		serve(box, manifestUrl(otherClaudeVersion), layout == "pretty" ? manifest : minified(manifest));
+
+		foreach (step; (new ClaudeSetup(box.baked, claudePackages, otherClaudeVersion)).installSteps)
+			runIn(box, step).status.should.equal(0);
+
+		[layout, installedVersion(box)].should.equal([layout, "9.9.9 (Claude Code)"]);
+	}
+}
+
+unittest // claude 2.1.311 installs nothing when the manifest differs from the download, is missing, or has no entry for the platform
+{
+	import std.array : replace, replicate;
+
+	const documents = [
+		"differing checksum": manifestFor(otherClaudeVersion, "a".replicate(64)),
+		"no entry for the platform": manifestFor(otherClaudeVersion, "a".replicate(64), hostPlatform),
+		"missing manifest": "",
+	];
+
+	foreach (reason, document; documents)
+	{
+		auto box = sandbox("refused-" ~ reason.replace(" ", "-"));
+		scope (exit)
+			rmdirRecurse(box.root);
+		foreach (served; [document].filter!(text => text.length))
+			serve(box, manifestUrl(otherClaudeVersion), served);
+
+		const result = runIn(box, (new ClaudeSetup(box.baked, claudePackages, otherClaudeVersion)).installSteps[0]);
+
+		[reason, result.status != 0 ? "fails" : "succeeds",
+			buildPath(box.home, ".local", "bin", "claude").exists ? "installed" : "not installed"]
+			.should.equal([reason, "fails", "not installed"]);
+	}
+}
+
+unittest // the default claude version downloads without fetching a manifest
+{
+	auto box = sandbox("default-no-manifest");
+	scope (exit)
+		rmdirRecurse(box.root);
+
+	foreach (step; (new ClaudeSetup(box.baked, pinnedTo(sha256Hex(fakeRelease(box))))).installSteps)
+		runIn(box, step).status.should.equal(0);
+
+	readText(box.curlLog).canFind("manifest.json").should.equal(false);
+}
+
+unittest // a baked claude is skipped for version 2.1.311, which downloads and reports origin downloaded
+{
+	auto box = sandbox("baked-other-version");
+	scope (exit)
+		rmdirRecurse(box.root);
+	writeExecutable(box.baked, "#!/bin/sh\necho '2.1.329 (Claude Code)'\n");
+	serve(box, manifestUrl(otherClaudeVersion), manifestFor(otherClaudeVersion, sha256Hex(fakeRelease(box))));
+	auto claude = new ClaudeSetup(box.baked, claudePackages, otherClaudeVersion);
+
+	originIn(box, claude).should.equal(CliOrigin.downloaded);
+	foreach (step; claude.installSteps)
+		runIn(box, step).status.should.equal(0);
+
+	installedVersion(box).should.equal("9.9.9 (Claude Code)");
+}
+
+unittest // claude already on PATH makes a non-default version's step a no-op without a download
+{
+	auto box = sandbox("present-other-version");
+	scope (exit)
+		rmdirRecurse(box.root);
+	writeExecutable(buildPath(box.bin, "claude"), "#!/bin/sh\necho '1.0.0 (Claude Code)'\n");
+
+	foreach (step; (new ClaudeSetup(box.baked, claudePackages, otherClaudeVersion)).installSteps)
+		runIn(box, step).status.should.equal(0);
+
+	box.curlLog.exists.should.equal(false);
 }

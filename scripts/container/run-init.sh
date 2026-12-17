@@ -96,6 +96,18 @@ if [ "${CTEST_CODEX:-0}" = "1" ]; then
 	echo "  codex --version: $reported"
 	chk "codex reports the pinned codex-cli ${CTEST_CODEX_VERSION:-}" \
 		"$([ "$reported" = "codex-cli ${CTEST_CODEX_VERSION:-}" ] && echo 0 || echo 1)"
+
+	# The version an install chose instead, checked against the release's own SHA256SUMS.
+	# A clean PATH: /root/.local/bin now holds the default, which the init would keep.
+	mkdir -p /chosen-home
+	HOME=/chosen-home PATH=/chosen-home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+		AGENT_CLI_VERSION="$CTEST_CODEX_CHOSEN_VERSION" AGENT_MODEL=gpt-5-codex \
+		WORKSPACE_DIR=/workspace-codex ai-agent-init
+	rc=$?
+	chk "chosen codex install exits 0" "$([ $rc -eq 0 ] && echo 0 || echo 1)"
+	reported="$(/chosen-home/.local/bin/codex --version 2>/dev/null)"
+	chk "codex reports the chosen codex-cli $CTEST_CODEX_CHOSEN_VERSION" \
+		"$([ "$reported" = "codex-cli $CTEST_CODEX_CHOSEN_VERSION" ] && echo 0 || echo 1)"
 fi
 
 if [ "$fail" -eq 0 ]; then echo "CONTAINER TESTS PASSED"; else echo "CONTAINER TESTS FAILED"; fi

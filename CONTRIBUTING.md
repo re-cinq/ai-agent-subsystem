@@ -89,6 +89,20 @@ The ctest scripts take env overrides (`TARGETS`, `BUILDER_IMAGE`, `CONTAINER_ENG
 each script's header documents its knobs. CI's container workflows call these same scripts, so a
 local pass means CI parity.
 
+### Raising a default CLI version
+
+The defaults are D constants: `claudeCliVersion`, `codexCliVersion` and `geminiCliVersion` in
+`packages/agentcore/source/agentcore/vendors/<vendor>/setup.d`. To raise one, change together:
+
+- the constant and, for Claude and Codex, the SHA-256 of each architecture next to it;
+- for Claude, the same version and hashes in `scripts/container/Dockerfile.agent`;
+- `cli.<vendor>` in `deploy/chart/values.yaml` and `<vendor>-cli` in `deploy/versions.yaml`.
+
+Unit tests fail when these versions disagree. Merging the change also moves re:cinq's own cluster, whose
+Claude runs then download the new CLI until a release bakes it into the agent image. An operator can
+[choose another version](website/src/content/docs/tasks/choose-cli-versions.md) without any of this.
+The fixture recorders below always run the defaults.
+
 ### Recorded batch fixtures
 
 The batch translator tests in `packages/agentcore` compare a batch run's events with a recorded

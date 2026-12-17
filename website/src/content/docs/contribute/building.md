@@ -178,7 +178,7 @@ Two opt-in checks install a real agent CLI and need network:
 | Setting | Script | What it adds |
 | --- | --- | --- |
 | `CTEST_CLAUDE=1` | `scripts/ctest-initializer.sh` | Runs the real Claude installer and checks `claude` lands in `~/.local/bin`; skipped when `downloads.claude.ai` is unreachable. |
-| `CTEST_CODEX=1` | `scripts/ctest-init-portable.sh` | Installs the pinned Codex CLI (`codexCliVersion`) on each target and checks `codex --version` reports `codex-cli <codexCliVersion>`. |
+| `CTEST_CODEX=1` | `scripts/ctest-init-portable.sh` | Installs the default Codex CLI (`codexCliVersion`) on each target, then a version chosen through `AGENT_CLI_VERSION` (`CTEST_CODEX_CHOSEN_VERSION`, 0.142.5 by default), and checks `codex --version` reports each. |
 
 ```sh
 CTEST_CODEX=1 TARGETS="ubuntu:24.04" ./scripts/ctest-init-portable.sh

@@ -39,10 +39,10 @@
       "additionalProperties": false,
       "required": ["claude", "codex", "gemini", "opencode"],
       "properties": {
-        "claude": { "type": "string", "minLength": 1 },
-        "codex": { "type": "string", "minLength": 1 },
-        "gemini": { "type": "string", "minLength": 1 },
-        "opencode": { "type": "string", "minLength": 1 }
+        "claude": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$" },
+        "codex": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$" },
+        "gemini": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$" },
+        "opencode": { "type": "string", "pattern": "^(latest|[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?)$" }
       }
     },
     "batch": { "$ref": "#/definitions/toggle" },

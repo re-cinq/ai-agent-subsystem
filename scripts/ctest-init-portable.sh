@@ -10,7 +10,7 @@
 #   BUILD_ONLY=1 STAGE_DIR=stage ./scripts/ctest-init-portable.sh     # stage the binary, skip tests
 #   SKIP_BUILD=1 STAGE_DIR=stage ./scripts/ctest-init-portable.sh     # test a prebuilt binary
 #   CONTAINER_ENGINE=podman ./scripts/ctest-init-portable.sh
-#   CTEST_CODEX=1 TARGETS="ubuntu:24.04" ./scripts/ctest-init-portable.sh  # also install the pinned Codex CLI
+#   CTEST_CODEX=1 TARGETS="ubuntu:24.04" ./scripts/ctest-init-portable.sh  # also install the default Codex CLI and a chosen one
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -24,7 +24,8 @@ codex_version="$(sed -n 's/^enum codexCliVersion = "\(.*\)";/\1/p' packages/agen
 # init container's 2Gi memory cap. Without the init lowering its own limit, druntime sizes
 # a buffer from it in every forked child and the first spawn is OOM-killed (exit -9).
 pod_limits=(--ulimit nofile=2147483584:2147483584 -m 2g --memory-swap 2g)
-codex_env=(-e "CTEST_CODEX=${CTEST_CODEX:-0}" -e "CTEST_CODEX_VERSION=$codex_version")
+codex_env=(-e "CTEST_CODEX=${CTEST_CODEX:-0}" -e "CTEST_CODEX_VERSION=$codex_version"
+	-e "CTEST_CODEX_CHOSEN_VERSION=${CTEST_CODEX_CHOSEN_VERSION:-0.142.5}")
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work" 2>/dev/null || true' EXIT

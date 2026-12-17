@@ -17,11 +17,12 @@ import agentcore.kube.jobspec : agentUid, agentGid;
 private extern (C) int lchown(scope const char* path, uid_t owner, gid_t group) @system nothrow @nogc;
 
 import agentcore.crds.enums : SinkType;
-import agentcore.core.env : defaultWorkspace, envConversationAuth,
+import agentcore.core.env : defaultWorkspace, envCliVersion, envConversationAuth,
 	envConversationAuthValue, envConversationId,
 	envConversationSource, envDelivery, envFiles, envGitCredentialUrl, envMcpServers, envModel,
 	envRepos, envSkills, envSkillsAuthorization, envSkillsSource, envWorkspace;
-import agentcore.vendors.select : agentForModel;
+import agentcore.vendors.cliversion : cliVersionViolation;
+import agentcore.vendors.select : agentForModel, agentSetupForModel;
 import agentcore.output.event : EventSource, sourceFromEnv;
 import agentcore.core.exec : findExecutable;
 import agentcore.tools.initcontext : InitContext;
@@ -48,6 +49,7 @@ InitContext contextFromEnv()
 {
 	InitContext ctx;
 	ctx.model = environment.get(envModel, "");
+	ctx.cliVersion = environment.get(envCliVersion, "");
 	ctx.repos = parseRepos(environment.get(envRepos, ""));
 	ctx.workspaceDir = environment.get(envWorkspace, defaultWorkspace);
 	ctx.gitCredentialUrl = environment.get(envGitCredentialUrl, "");
@@ -140,6 +142,51 @@ unittest
 	]);
 }
 
+unittest // AGENT_CLI_VERSION 0.142.5 in the env reaches the context as cliVersion
+{
+	import agentcore.core.env : envCliVersion;
+
+	environment[envCliVersion] = "0.142.5";
+	scope (exit)
+		environment.remove(envCliVersion);
+
+	contextFromEnv().cliVersion.should.equal("0.142.5");
+}
+
+unittest // a run whose cliVersion is 1.0.0; rm -rf / returns 2 and emits one failed init event with reason cli-version
+{
+	import std.file : exists, readText, remove, tempDir;
+	import std.path : buildPath;
+	import std.string : splitLines;
+	import vibe.data.json : parseJsonString;
+
+	const eventsFile = buildPath(tempDir, "provision-cli-version-events.log");
+	if (eventsFile.exists)
+		remove(eventsFile);
+	environment["AGENT_SINKS"] = `[{"type":"file","path":"` ~ eventsFile ~ `"}]`;
+	scope (exit)
+	{
+		environment.remove("AGENT_SINKS");
+		if (eventsFile.exists)
+			remove(eventsFile);
+	}
+	InitContext ctx;
+	ctx.model = "gpt-5-codex";
+	ctx.cliVersion = "1.0.0; rm -rf /";
+
+	const code = provision(ctx);
+
+	string[] failedReasons;
+	foreach (line; readText(eventsFile).splitLines)
+	{
+		const event = parseJsonString(line)["event"];
+		if (event["status"].get!string == "failed")
+			failedReasons ~= event["reason"].get!string;
+	}
+	[code].should.equal([2]);
+	failedReasons.should.equal(["cli-version"]);
+}
+
 /// Provision the agent's environment: install any missing prerequisites, then run
 /// each active tool's steps, reporting lifecycle to the configured sinks. Returns
 /// the first non-zero step exit code, 2 for a setup failure, or 0 on success.
@@ -150,6 +197,10 @@ int provision(InitContext ctx)
 	auto active = activeTools(ctx);
 
 	notify(sinks, source, LifecycleEvent(Phase.init_, Status.started).toJson);
+
+	const versionViolation = cliVersionViolation(agentSetupForModel(ctx.model).name, ctx.cliVersion);
+	if (versionViolation.length)
+		return fail(sinks, source, "[init] " ~ versionViolation, failedReason("cli-version"), 2);
 
 	// Every agent-CLI installer writes into $HOME (~/.local/bin, ~/.opencode/bin,
 	// …); it must be set and writable when one is active.

@@ -1,6 +1,8 @@
 # What this install runs, for any reader in the cluster: the subsystem release
-# and the agent CLI each vendor's init installs. A read-only contract; values are
-# set by scripts/pin-image-digests.sh from the release tag and the D pins
+# and the agent CLI each vendor's init installs. The *-cli keys are settings: a
+# run's init container reads its own when the pod starts, so patch one to move or
+# roll back that CLI. The values here are the tested defaults, set by
+# scripts/pin-image-digests.sh from the release tag and the D pins
 # (packages/agentcore/source/agentcore/vendors/*/setup.d).
 apiVersion: v1
 kind: ConfigMap
@@ -14,5 +16,5 @@ data:
   claude-cli: "2.1.329"
   codex-cli: "0.167.1"
   gemini-cli: "0.62.0"
-  # OpenCode is installed from its official installer, unpinned.
+  # OpenCode has no pinned default: its official installer picks the newest 1.x.
   opencode-cli: "latest"

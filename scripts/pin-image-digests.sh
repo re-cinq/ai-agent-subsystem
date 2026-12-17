@@ -18,6 +18,7 @@
 #   - website/.../setup/{install,uninstall}.md  releases/download/<tag>/     tag            -> REF
 #   - website/.../setup/install.md, README.md   TAG=<tag> build example      tag            -> REF
 #   - website/.../setup/install.md              helm --version, chart :<ver> version        -> REF sans v
+#   - website/.../tasks/choose-cli-versions.md  helm --version               version        -> REF sans v
 #   - website/.../{setup/install,tasks/batch-runs,tasks/realtime-sessions,reference/rbac-and-network}.md
 #                                               //deploy...?ref=<tag> URLs   tag            -> REF
 #
@@ -174,9 +175,10 @@ PY
 		|| { echo "pin failed: ${ref} not written to setup/uninstall.md" >&2; exit 1; }
 
 	# The chart is versioned as the release, in the semver form Helm requires (no v).
-	python3 - "${ref#v}" "$chart/Chart.yaml" "$repo/website/src/content/docs/setup/install.md" <<'PY'
+	python3 - "${ref#v}" "$chart/Chart.yaml" "$repo/website/src/content/docs/setup/install.md" \
+		"$repo/website/src/content/docs/tasks/choose-cli-versions.md" <<'PY'
 import re, sys
-version, chart, docs = sys.argv[1:4]
+version, chart, docs, cli_docs = sys.argv[1:5]
 text = open(chart).read()
 text, n = re.subn(r"(?m)^version: .*$", "version: " + version, text)
 text, m = re.subn(r"(?m)^appVersion: .*$", f'appVersion: "{version}"', text)
@@ -189,6 +191,11 @@ text, m = re.subn(r"(charts/ai-agent-subsystem:)\d\S*", r"\g<1>" + version, text
 if n < 1 or m < 1:
     sys.exit(f"expected helm --version and chart cosign references in {docs}, found {n} and {m}")
 open(docs, "w").write(text)
+text = open(cli_docs).read()
+text, n = re.subn(r"(charts/ai-agent-subsystem --version )\S+", r"\g<1>" + version, text)
+if n < 1:
+    sys.exit(f"expected a helm --version reference in {cli_docs}")
+open(cli_docs, "w").write(text)
 PY
 
 	# deploy/ carries the same release version the chart renders from appVersion.

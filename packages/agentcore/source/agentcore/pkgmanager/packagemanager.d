@@ -15,7 +15,8 @@ interface PackageManager
 }
 
 /// Map an executable name to the OS packages that provide it. Most tools are
-/// named after their package; `sha256sum` and `base64` ship in `coreutils`. `curl`
+/// named after their package; `sha256sum`, `sha512sum` and `base64` ship in
+/// `coreutils`. `curl`
 /// brings `ca-certificates` along: apt installs without recommends, and dnf and apk
 /// minimal images may lack the bundle too, and without it curl cannot verify any
 /// https server — every download the init makes would fail.
@@ -24,6 +25,7 @@ string[] packagesFor(string exe) @safe pure
 	switch (exe)
 	{
 	case "sha256sum":
+	case "sha512sum":
 	case "base64":
 		return ["coreutils"];
 	case "curl":
@@ -38,9 +40,10 @@ unittest // curl installs with the ca-certificates bundle it needs for https
 	packagesFor("curl").should.equal(["curl", "ca-certificates"]);
 }
 
-unittest // sha256sum and base64 install coreutils, git installs git
+unittest // sha256sum, sha512sum and base64 install coreutils, git installs git
 {
 	packagesFor("git").should.equal(["git"]);
 	packagesFor("sha256sum").should.equal(["coreutils"]);
+	packagesFor("sha512sum").should.equal(["coreutils"]);
 	packagesFor("base64").should.equal(["coreutils"]);
 }

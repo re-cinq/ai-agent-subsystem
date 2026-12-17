@@ -11,6 +11,8 @@ import agentcore.crds.repo_ref : RepoRef;
 struct InitContext
 {
 	string model;
+	/// The agent CLI version to install (`AGENT_CLI_VERSION`). Empty ⇒ the compiled one.
+	string cliVersion;
 	RepoRef[] repos;
 	string workspaceDir;
 	/// The git-credential broker (`AGENT_GIT_CREDENTIAL_URL`). Set ⇒ each clone's

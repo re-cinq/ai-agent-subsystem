@@ -24,6 +24,7 @@ import agentcore.crds.mcp_server : credentials;
 import agentcore.crds.secret_ref : defaultSecretName, secretNameOf, secretsViolation;
 import agentcore.crds.station : Station;
 import agentcore.crds.serialization : toJson;
+import agentcore.vendors.cliversion : cliVersionKey, cliVersionsConfigMapName;
 import agentcore.vendors.select : agentForModel, agentSetupForModel;
 import agentcore.vendors.base.agent : Agent_ = Agent, AgentEnv, AgentOptionalSecrets, AgentProviderSwitch, AgentSecretAliases, ConversationArgs;
 import agentcore.vendors.realtime : RealtimeArgv, realtimeArgv;
@@ -198,7 +199,7 @@ Json buildJob(Agent agent, Station station, AgentDefinition definition, string a
 	// token and the courier pushes with it, each in a container the agent cannot reach.
 	auto template_ = wirePodTemplate(deepCopy(station.spec.template_), commandFor(argv),
 		delivering ? withoutGitCredentials(env, recipe.resources.repos) : env,
-		initEnv(env, agent.spec.files, recipe.resources.skillsSourceAuthorizationSecret), agentImage);
+		initEnv(env, agent.spec.files, recipe), agentImage);
 	template_ = withRunMetadata(template_, agent, station);
 	if (realtime)
 		template_ = servingPrompts(template_);
@@ -794,19 +795,32 @@ private Json literalEnv(string name, string value)
 	return Json(entry);
 }
 
-/// An env entry resolving `key` of the Secret `secretName` at pod start.
-private Json secretEnv(string name, string key, bool optional = false, string secretName = agentSecretName)
+/// An env entry resolving `key` of the named Secret or ConfigMap (`refKind` is
+/// `secretKeyRef` or `configMapKeyRef`) at pod start.
+private Json keyRefEnv(string refKind, string source, string name, string key, bool optional)
 {
 	Json[string] keyRef;
-	keyRef["name"] = Json(secretName);
+	keyRef["name"] = Json(source);
 	keyRef["key"] = Json(key);
 	keyRef["optional"] = Json(optional);
 	Json[string] from;
-	from["secretKeyRef"] = Json(keyRef);
+	from[refKind] = Json(keyRef);
 	Json[string] entry;
 	entry["name"] = Json(name);
 	entry["valueFrom"] = Json(from);
 	return Json(entry);
+}
+
+/// An env entry resolving `key` of the Secret `secretName` at pod start.
+private Json secretEnv(string name, string key, bool optional = false, string secretName = agentSecretName)
+{
+	return keyRefEnv("secretKeyRef", secretName, name, key, optional);
+}
+
+/// An optional env entry resolving `key` of the versions ConfigMap at pod start.
+private Json configMapEnv(string name, string key)
+{
+	return keyRefEnv("configMapKeyRef", cliVersionsConfigMapName, name, key, true);
 }
 
 /// The init container's env: the run env plus what only the init needs — the
@@ -816,14 +830,16 @@ private Json secretEnv(string name, string key, bool optional = false, string se
 /// env var of the same name (the sink convention), replacing any run-env entry of that
 /// name so it always resolves the key it names; a controller-owned name is blanked, as
 /// for sinks, so it can never resolve to the controller's own value. The skills
-/// registry's credential rides here too, under the controller's own name.
-private Json initEnv(Json runEnv_, const InputFile[] declared, string skillsAuthorizationSecret)
+/// registry's credential rides here too, under the controller's own name, and so does the
+/// version of the CLI to install, unless the vendor installs none.
+private Json initEnv(Json runEnv_, const InputFile[] declared, const AgentDefinitionSpec recipe)
 {
-	auto env = withInputFiles(runEnv_, declared);
-	if (skillsAuthorizationSecret.length == 0)
-		return env;
-	auto entries = env.get!(Json[]).dup;
-	entries ~= secretEnv(envSkillsAuthorization, skillsAuthorizationSecret);
+	auto entries = withInputFiles(runEnv_, declared).get!(Json[]).dup;
+	if (recipe.resources.skillsSourceAuthorizationSecret.length)
+		entries ~= secretEnv(envSkillsAuthorization, recipe.resources.skillsSourceAuthorizationSecret);
+	auto setup = agentSetupForModel(recipe.model);
+	if (setup.installSteps.length)
+		entries ~= configMapEnv(envCliVersion, cliVersionKey(setup.name));
 	return Json(entries);
 }
 
@@ -1111,7 +1127,7 @@ enum pathEnv = "PATH";
 bool isReservedEnvName(string name) @safe pure nothrow
 {
 	static immutable string[] reserved = [
-		envSinks, envRepos, envSkills, envSkillsSource, envSkillsAuthorization, envConversationSource, envConversationId,
+		envSinks, envRepos, envSkills, envSkillsSource, envSkillsAuthorization, envCliVersion, envConversationSource, envConversationId,
 		envConversationPin, envConversationAuth,
 		envSelect, envWatch, envFiles, envMcpServers, envWorkspace, envParameters, envGitCredential, envGitCredentialUrl, envTargetRepo,
 		envBranch, envModel, envAgentName, envStationName, envTaskId, envPodName,
@@ -1233,6 +1249,23 @@ version (unittest)
 				&& ("secretKeyRef" in entry["valueFrom"]))
 				return entry["valueFrom"]["secretKeyRef"]["name"].get!string;
 		return "";
+	}
+
+	/// The container's env entries other than `name`, to compare what the init shares with the agent.
+	private Json[] envWithout(Json container, string name)
+	{
+		return container["env"].get!(Json[]).filter!(entry => entry["name"].get!string != name).array;
+	}
+
+	private Json[] envEntries(Json container, string name)
+	{
+		return container["env"].get!(Json[]).filter!(entry => entry["name"].get!string == name).array;
+	}
+
+	private Json cliVersionRef(string key)
+	{
+		return parseJsonString(`{"name":"AGENT_CLI_VERSION","valueFrom":{"configMapKeyRef":{"name":"agent-subsystem-versions","key":"`
+			~ key ~ `","optional":true}}}`);
 	}
 
 	/// Every optional agent-secrets reference in the container's env as `ENV=key`, sorted.
@@ -1899,7 +1932,7 @@ unittest
 	auto job = buildJob(agent, station, definition, "img");
 
 	envValue(initContainerOf(job), "AGENT_FILES").should.equal("");
-	initContainerOf(job)["env"].should.equal(agentContainer(job)["env"]);
+	envWithout(initContainerOf(job), envCliVersion).should.equal(agentContainer(job)["env"].get!(Json[]));
 	isReservedEnvName("AGENT_FILES").should.equal(true);
 }
 
@@ -3204,4 +3237,78 @@ unittest // a Station template edited into a malformed shape after its run start
 		(requests.cpuCores.isFinite && requests.cpuCores >= 0).should.equal(true);
 		(requests.memoryBytes.isFinite && requests.memoryBytes >= 0).should.equal(true);
 	}
+}
+
+unittest // the init env of a claude, gpt, gemini and opencode run holds one AGENT_CLI_VERSION ref to that vendor's key
+{
+	const keyByModel = [
+		"claude-sonnet-4-6": "claude-cli",
+		"gpt-5-codex": "codex-cli",
+		"gemini-3.1-pro-preview": "gemini-cli",
+		"opencode/anthropic/claude-sonnet-4-6": "opencode-cli",
+	];
+
+	foreach (model, key; keyByModel)
+	{
+		Agent agent;
+		Station station;
+		AgentDefinition definition;
+		fixtures(agent, station, definition);
+		definition.spec.model = model;
+
+		envEntries(initContainerOf(buildJob(agent, station, definition, "img")), envCliVersion)
+			.should.equal([cliVersionRef(key)]);
+	}
+}
+
+unittest // the init env of an exec run has no AGENT_CLI_VERSION
+{
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	definition.spec.model = "exec";
+	definition.spec.toolConfig = parseJsonString(`{"command":["true"]}`);
+
+	envEntries(initContainerOf(buildJob(agent, station, definition, "img")), envCliVersion)
+		.length.should.equal(0);
+}
+
+unittest // neither the agent container nor the courier of a delivering run has AGENT_CLI_VERSION
+{
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	deliveryFixtures(agent, station, definition);
+
+	auto job = buildJob(agent, station, definition, "img");
+
+	[envEntries(agentContainer(job), envCliVersion).length,
+		envEntries(containerNamed(job, courierContainerName), envCliVersion).length].should.equal([0UL, 0UL]);
+}
+
+unittest // a recipe env named AGENT_CLI_VERSION cannot replace the controller's ref
+{
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	definition.spec.resources.env ~= EnvVar("AGENT_CLI_VERSION", "9.9.9");
+
+	auto job = buildJob(agent, station, definition, "img");
+
+	envEntries(initContainerOf(job), envCliVersion).should.equal([cliVersionRef("claude-cli")]);
+	envEntries(agentContainer(job), envCliVersion).length.should.equal(0);
+}
+
+unittest // an Agent model gemini-3.1-pro-preview over a claude recipe gets the gemini-cli key
+{
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	agent.spec.model = "gemini-3.1-pro-preview";
+
+	envEntries(initContainerOf(buildJob(agent, station, definition, "img")), envCliVersion)
+		.should.equal([cliVersionRef("gemini-cli")]);
 }
