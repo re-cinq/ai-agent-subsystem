@@ -27,7 +27,7 @@ Tool[] allTools(in InitContext ctx) @safe
 	// Right after the clones, which `rm -rf` their destinations: an input file written
 	// earlier could be deleted along with one.
 	tools ~= new FilesTool;
-	auto setup = agentSetupForModel(ctx.model);
+	auto setup = agentSetupForModel(ctx.model, ctx.cliVersion);
 	tools ~= new AgentTool(setup);
 	// After git (so a repo's own .claude/skills is cloned) and the CLI: stage the
 	// run's skills + base settings into HOME for claude to auto-load.
@@ -98,4 +98,16 @@ version (unittest) import fluent.asserts;
 	auto claudeLast = allTools(claudeCtx)[$ - 1];
 	claudeLast.name.should.equal("provider");
 	claudeLast.steps(claudeCtx).length.should.equal(0);
+}
+
+@safe unittest // a codex context with cliVersion 0.142.5 installs rust-v0.142.5
+{
+	import std.algorithm.searching : canFind;
+	import std.array : join;
+
+	InitContext ctx;
+	ctx.model = "gpt-5-codex";
+	ctx.cliVersion = "0.142.5";
+
+	allTools(ctx)[3].steps(ctx)[0].join(" ").canFind("rust-v0.142.5").should.equal(true);
 }

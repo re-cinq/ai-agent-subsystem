@@ -8,15 +8,17 @@ import std.array : empty;
 import std.exception : enforce;
 
 import agentcore.vendors.base.agent : Agent, AgentProviderSwitch;
+import agentcore.kube.bundle : claudeStageSource;
 import agentcore.vendors.base.setup : AgentSetup;
 import agentcore.vendors.claude.agent : ClaudeAgent;
-import agentcore.vendors.claude.setup : ClaudeSetup;
+import agentcore.vendors.claude.setup : ClaudeSetup, claudeCliVersion, claudePackages;
 import agentcore.vendors.codex.agent : CodexAgent;
-import agentcore.vendors.codex.setup : CodexSetup;
+import agentcore.vendors.cliversion : latestCliVersion;
+import agentcore.vendors.codex.setup : CodexSetup, codexCliVersion, codexPackages;
 import agentcore.vendors.exec.agent : ExecAgent;
 import agentcore.vendors.exec.setup : ExecSetup;
 import agentcore.vendors.gemini.agent : GeminiAgent;
-import agentcore.vendors.gemini.setup : GeminiSetup;
+import agentcore.vendors.gemini.setup : GeminiSetup, geminiCliVersion;
 import agentcore.vendors.opencode.agent : OpenCodeAgent;
 import agentcore.vendors.opencode.setup : OpenCodeSetup;
 
@@ -52,21 +54,27 @@ Agent agentForModel(string model) @safe
 /// Every agent-CLI installer, one per supported vendor. Registering a new vendor
 /// here (and adding its adapter to `agentForModel`) is all it takes to install a
 /// new agent.
-AgentSetup[] allAgentSetups() @safe
+AgentSetup[] allAgentSetups(string cliVersion = "") @safe
 {
 	return [
-		cast(AgentSetup) new ClaudeSetup,
-		new CodexSetup,
+		cast(AgentSetup) new ClaudeSetup(claudeStageSource, claudePackages, orCompiled(cliVersion, claudeCliVersion)),
+		new CodexSetup(codexPackages, orCompiled(cliVersion, codexCliVersion)),
 		new ExecSetup,
-		new GeminiSetup,
-		new OpenCodeSetup,
+		new GeminiSetup(orCompiled(cliVersion, geminiCliVersion)),
+		new OpenCodeSetup(orCompiled(cliVersion, latestCliVersion)),
 	];
 }
 
-/// The installer whose name matches `name`, or null when none is registered.
-AgentSetup agentSetupByName(string name) @safe
+/// The version asked for, or the vendor's compiled one when none was.
+private string orCompiled(string requested, string compiled) @safe
 {
-	foreach (setup; allAgentSetups())
+	return requested.empty ? compiled : requested;
+}
+
+/// The installer whose name matches `name`, or null when none is registered.
+AgentSetup agentSetupByName(string name, string cliVersion = "") @safe
+{
+	foreach (setup; allAgentSetups(cliVersion))
 		if (setup.name == name)
 			return setup;
 	return null;
@@ -74,12 +82,13 @@ AgentSetup agentSetupByName(string name) @safe
 
 /// The installer for the CLI a run on `model` will use — keyed to the same
 /// `vendorOf` classification that picks the adapter (each installer is named after its
-/// vendor), so "install X" can never drift from "run X".
-AgentSetup agentSetupForModel(string model) @safe
+/// vendor), so "install X" can never drift from "run X". An empty `cliVersion` is each
+/// vendor's compiled one; exec installs no CLI and ignores it.
+AgentSetup agentSetupForModel(string model, string cliVersion = "") @safe
 {
 	import std.conv : to;
 
-	auto setup = agentSetupByName(vendorOf(model).to!string);
+	auto setup = agentSetupByName(vendorOf(model).to!string, cliVersion);
 	return setup is null ? new ClaudeSetup : setup;
 }
 
@@ -166,4 +175,30 @@ unittest
 		values.canFind("\n  " ~ vendor ~ `: "` ~ pin ~ "\"\n").should.equal(true);
 		versions.canFind("\n  " ~ vendor ~ `-cli: "` ~ pin ~ "\"\n").should.equal(true);
 	}
+}
+
+@safe unittest // a version steers each vendor's install step: codex 0.142.5, gemini 0.61.0, claude 2.1.311
+{
+	import std.array : join;
+	import std.algorithm.iteration : map;
+
+	string script(string model, string cliVersion)
+	{
+		return agentSetupForModel(model, cliVersion).installSteps.map!(step => step.join(" ")).join("\n");
+	}
+
+	script("gpt-5-codex", "0.142.5").canFind("rust-v0.142.5").should.equal(true);
+	script("gemini-3.1-pro-preview", "0.61.0").canFind("gemini-cli-0.61.0.tgz").should.equal(true);
+	script("claude-sonnet-4-6", "2.1.311").canFind("claude-code-releases/2.1.311/").should.equal(true);
+}
+
+@safe unittest // an empty version keeps each vendor's compiled install steps
+{
+	foreach (model; ["claude-sonnet-4-6", "gpt-5-codex", "gemini-3.1-pro-preview", "opencode"])
+		agentSetupForModel(model, "").installSteps.should.equal(agentSetupForModel(model).installSteps);
+}
+
+@safe unittest // an exec run with a version still has no install steps
+{
+	agentSetupForModel("exec", "1.2.3").installSteps.length.should.equal(0);
 }

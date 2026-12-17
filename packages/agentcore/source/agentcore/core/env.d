@@ -73,6 +73,8 @@ enum envSkills = "AGENT_SKILLS";
 enum envSkillsSource = "AGENT_SKILLS_SOURCE";
 // The Authorization value the init sends with each skill download; init container only.
 enum envSkillsAuthorization = "AGENT_SKILLS_AUTHORIZATION";
+// The agent CLI version the init installs; init container only.
+enum envCliVersion = "AGENT_CLI_VERSION";
 // A previous run this one continues: the base URL its state archive is fetched from,
 // and the opaque id identifying it. Empty id ⇒ fresh conversation.
 enum envConversationSource = "AGENT_CONVERSATION_SOURCE";

@@ -9,8 +9,10 @@ controller:
 # Injected into each run pod as the init container that provides the agent runtime.
 agentImage: ghcr.io/re-cinq/ai-agent@sha256:816ac05cc54e4ae508a6a8114fc634287497c4e17ff033aaba25eea598a0c2a1
 
-# The agent CLI each vendor's init installs, published in the agent-subsystem-versions
-# ConfigMap. Set by scripts/pin-image-digests.sh from the D pins; a unit test holds them equal.
+# The agent CLI version each vendor's runs install, read from the agent-subsystem-versions
+# ConfigMap when a run's pod starts. Override one to move or roll back that CLI. The defaults are
+# the tested versions, set by scripts/pin-image-digests.sh from the D pins; a unit test holds
+# them equal.
 cli:
   claude: "2.1.329"
   codex: "0.167.1"

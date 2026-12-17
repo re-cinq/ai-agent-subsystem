@@ -8,10 +8,10 @@ import agentcore.vendors.base.setup : AgentSetup, ProviderSettings;
 import agentcore.vendors.codex.agent : foundryApiKeyHeaderKey, foundryApiKeyKey, foundryBaseUrlKey;
 
 
-/// The Codex CLI release every run installs. Pinned, because a release can change
-/// what a run needs: 0.142 stopped reading OPENAI_API_KEY in `codex exec`, and the
-/// unpinned installer shipped that to run pods unannounced. Raise it deliberately,
-/// together with the checksums in `codexPackages`.
+/// The Codex CLI release a run installs unless the operator picks another. Pinned,
+/// because a release can change what a run needs: 0.142 stopped reading OPENAI_API_KEY
+/// in `codex exec`, and the unpinned installer shipped that to run pods unannounced.
+/// Raise it deliberately, together with the checksums in `codexPackages`.
 enum codexCliVersion = "0.167.1";
 
 /// One architecture's Codex release package: the `uname -m` it serves, the release
@@ -33,22 +33,27 @@ immutable CodexPackage[] codexPackages = [
 		"ef3e1443a7795d596f1601a533d7225a1030488d60c965af1f0610ab95889031"),
 ];
 
-/// Install the pinned OpenAI Codex CLI from its GitHub release package — the
-/// archive the official `install.sh` installs, minus its "latest" lookup. The step
-/// picks the package for the pod's architecture, verifies its SHA-256 against the
-/// pin before extracting anything, unpacks it where `install.sh` would
+/// Install the OpenAI Codex CLI (`codexCliVersion` unless the operator picks another)
+/// from its GitHub release package — the archive the official `install.sh` installs,
+/// minus its "latest" lookup. The step picks the package for the pod's architecture,
+/// verifies its SHA-256 before extracting anything (against the pin for
+/// `codexCliVersion`, else against the hash the release's own
+/// `codex-package_SHA256SUMS` lists), unpacks it where `install.sh` would
 /// (`~/.codex/packages/standalone/releases/<version>-<target>`, next to the bundled
-/// `rg` and `bwrap` the CLI looks for) and links `codex` into `~/.local/bin`. No
-/// Node runtime is needed. Guarded by `command -v` so a pre-baked CLI (the
-/// integration-test mock) or an init-container retry is a no-op.
+/// `rg` and `bwrap` the CLI looks for) and links `codex` into `~/.local/bin`. Any
+/// failure leaves nothing installed. No Node runtime is needed. Guarded by `command -v`
+/// so a pre-baked CLI (the integration-test mock) or an init-container retry is a no-op.
 final class CodexSetup : AgentSetup, ProviderSettings
 {
 	private const(CodexPackage)[] packages;
+	private string cliVersion;
 
-	/// `packages` are the per-architecture archives the step may install.
-	this(in CodexPackage[] packages = codexPackages) @safe
+	/// `packages` are the per-architecture archives the step may install, of release
+	/// `cliVersion`.
+	this(in CodexPackage[] packages = codexPackages, string cliVersion = codexCliVersion) @safe
 	{
 		this.packages = packages;
+		this.cliVersion = cliVersion;
 	}
 
 	override string name() const @safe
@@ -69,18 +74,35 @@ final class CodexSetup : AgentSetup, ProviderSettings
 		return [[
 			"bash", "-euo", "pipefail", "-c",
 			`command -v codex >/dev/null 2>&1 && exit 0
+releases="$HOME/.codex/packages/standalone/releases"
+fail() { rm -f "$archive"; echo "Codex CLI ` ~ cliVersion ~ `: $1" >&2; exit 1; }
 case "$(uname -m)" in` ~ architectures ~ `
   *) echo "no Codex CLI package for $(uname -m)" >&2; exit 1 ;;
 esac
-release="$HOME/.codex/packages/standalone/releases/` ~ codexCliVersion ~ `-$target"
-archive="$release.tar.gz"
-mkdir -p "$release" "$HOME/.local/bin"
-curl -fsSL -o "$archive" "https://github.com/openai/codex/releases/download/rust-v` ~ codexCliVersion ~ `/codex-package-$target.tar.gz"
-echo "$sha256  $archive" | sha256sum -c - >/dev/null
+release="$releases/` ~ cliVersion ~ `-$target"
+archive="$release.tar.gz"` ~ checksumFromRelease ~ `
+mkdir -p "$releases" "$HOME/.local/bin"
+curl -fsSL -o "$archive" "https://github.com/openai/codex/releases/download/rust-v` ~ cliVersion ~ `/codex-package-$target.tar.gz" || fail "download failed"
+echo "$sha256  $archive" | sha256sum -c - >/dev/null || fail "download does not match its checksum"
+mkdir -p "$release"
 tar -xzf "$archive" -C "$release"
 rm -f "$archive"
 ln -sf "$release/bin/codex" "$HOME/.local/bin/codex"`,
 		]];
+	}
+
+	/// The step lines that replace the compiled hash with the one the release's own
+	/// `codex-package_SHA256SUMS` lists for `$target`; none for the compiled version,
+	/// whose hash is pinned. The line is matched on the exact file name, since the list
+	/// also holds `codex-app-server-package-...` and the other targets.
+	private string checksumFromRelease() const @safe
+	{
+		if (cliVersion == codexCliVersion)
+			return "";
+		return `
+sums=$(curl -fsSL "https://github.com/openai/codex/releases/download/rust-v` ~ cliVersion ~ `/codex-package_SHA256SUMS") || fail "cannot fetch codex-package_SHA256SUMS"
+sha256=$(printf '%s\n' "$sums" | grep " codex-package-$target\.tar\.gz\$" | cut -d' ' -f1 | head -n 1 || true)
+printf '%s' "$sha256" | grep -qx '[0-9a-f]\{64\}' || fail "codex-package_SHA256SUMS lists no hash for codex-package-$target.tar.gz"`;
 	}
 
 	/// Write the Foundry model provider into `~/.codex/config.toml`, pointing Codex at
@@ -166,7 +188,7 @@ version (unittest)
 	import fluent.asserts;
 	import std.algorithm.iteration : filter;
 	import std.algorithm.searching : all, canFind;
-	import std.array : array;
+	import std.array : array, replace, replicate;
 	import std.conv : octal;
 	import std.digest : LetterCase, toHexString;
 	import std.digest.sha : sha256Of;
@@ -202,7 +224,8 @@ version (unittest)
 		mkdirRecurse(box.home);
 		mkdirRecurse(box.bin);
 
-		foreach (tool; ["bash", "sh", "mkdir", "tar", "gzip", "sha256sum", "ln", "rm", "cp", "cat", "mv"])
+		foreach (tool; ["bash", "sh", "mkdir", "tar", "gzip", "sha256sum", "sha512sum", "ln", "rm", "cp", "cat", "mv",
+			"grep", "tr", "cut", "head", "base64", "od", "sed"])
 			symlink(findExecutable(tool), buildPath(box.bin, tool));
 		writeExecutable(buildPath(box.bin, "uname"), "#!/bin/sh\necho " ~ machine ~ "\n");
 
@@ -213,9 +236,53 @@ version (unittest)
 		execute(["tar", "-czf", archive, "-C", package_, "bin"]).status.should.equal(0);
 		box.packageSha256 = sha256Of(cast(const(ubyte)[]) read(archive)).toHexString!(LetterCase.lower).idup;
 
-		writeExecutable(buildPath(box.bin, "curl"), "#!/bin/sh\necho \"$@\" >> '" ~ box.curlLog ~ "'\n"
-			~ "while [ $# -gt 0 ]; do\n\t[ \"$1\" = -o ] && cp '" ~ archive ~ "' \"$2\"\n\tshift\ndone\n");
+		// The release host: each URL is served from `serve/`, a package archive without a
+		// file there is the fake package, and any other URL is a 404 like `curl -f` sees.
+		writeExecutable(buildPath(box.bin, "curl"), "#!/bin/sh\necho \"$@\" >> '" ~ box.curlLog ~ `'
+out=
+url=
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-o) out="$2"; shift ;;
+		http*) url="$1" ;;
+	esac
+	shift
+done
+file='` ~ buildPath(box.root, "serve") ~ `'/"$(echo "$url" | tr '/:' '__')"
+case "$url" in
+	*.tar.gz) [ -f "$file" ] || file='` ~ archive ~ `' ;;
+esac
+[ -f "$file" ] || exit 22
+if [ -n "$out" ]; then cp "$file" "$out"; else cat "$file"; fi
+`);
 		return box;
+	}
+
+	/// Make the stand-in release host answer `url` with `document`.
+	void serve(in Sandbox box, string url, string document)
+	{
+		const dir = buildPath(box.root, "serve");
+		mkdirRecurse(dir);
+		write(buildPath(dir, url.replace("/", "_").replace(":", "_")), document);
+	}
+
+	/// A release's `codex-package_SHA256SUMS` as the release lists it: the app-server
+	/// package of `target` first and another target's package beside it, both with a
+	/// wrong hash, and `packageSha256` for the package that is wanted.
+	string checksumsFor(string target, string packageSha256)
+	{
+		const wrong = "e".replicate(64);
+		return wrong ~ "  codex-app-server-package-" ~ target ~ ".tar.gz\n"
+			~ wrong ~ "  codex-package-aarch64-unknown-linux-musl.tar.gz\n"
+			~ packageSha256 ~ "  codex-package-" ~ target ~ ".tar.gz\n";
+	}
+
+	enum otherCodexVersion = "0.142.5";
+	enum x86Target = "x86_64-unknown-linux-musl";
+
+	string checksumsUrl(string cliVersion)
+	{
+		return "https://github.com/openai/codex/releases/download/rust-v" ~ cliVersion ~ "/codex-package_SHA256SUMS";
 	}
 
 	void writeExecutable(string path, string script)
@@ -587,4 +654,69 @@ unittest // init-container retry after an install keeps the CLI without download
 
 	box.curlLog.exists.should.equal(false);
 	installedVersion(box).should.equal("codex-cli 9.9.9");
+}
+
+unittest // codex 0.142.5 installs when SHA256SUMS lists the download's hash for codex-package-<target>, whatever the pinned hashes
+{
+	auto box = sandbox("other-version", "x86_64");
+	scope (exit)
+		rmdirRecurse(box.root);
+	serve(box, checksumsUrl(otherCodexVersion), checksumsFor(x86Target, box.packageSha256));
+
+	foreach (step; (new CodexSetup(codexPackages, otherCodexVersion)).installSteps)
+		runIn(box, step).status.should.equal(0);
+
+	readText(box.curlLog).canFind("rust-v0.142.5/codex-package-x86_64-unknown-linux-musl.tar.gz").should.equal(true);
+	installedVersion(box).should.equal("codex-cli 9.9.9");
+}
+
+unittest // codex 0.142.5 installs nothing when SHA256SUMS differs from the download, is missing, or has no entry for the target
+{
+	const wrong = "d".replicate(64);
+	const documents = [
+		"differing hash": checksumsFor(x86Target, wrong),
+		"no entry for the target": wrong ~ "  codex-app-server-package-" ~ x86Target ~ ".tar.gz\n"
+			~ wrong ~ "  codex-package-aarch64-unknown-linux-musl.tar.gz\n",
+		"missing document": "",
+	];
+
+	foreach (reason, document; documents)
+	{
+		auto box = sandbox("refused-" ~ reason.replace(" ", "-"), "x86_64");
+		scope (exit)
+			rmdirRecurse(box.root);
+		foreach (served; [document].filter!(text => text.length))
+			serve(box, checksumsUrl(otherCodexVersion), served);
+
+		const result = runIn(box, (new CodexSetup(codexPackages, otherCodexVersion)).installSteps[0]);
+
+		[reason, result.status != 0 ? "fails" : "succeeds",
+			buildPath(box.home, ".local", "bin", "codex").exists ? "installed" : "not installed"]
+			.should.equal([reason, "fails", "not installed"]);
+	}
+}
+
+unittest // the default codex version fetches no checksum document
+{
+	auto box = sandbox("default-no-sums", "x86_64");
+	scope (exit)
+		rmdirRecurse(box.root);
+
+	foreach (step; (new CodexSetup(fakePackages(box))).installSteps)
+		runIn(box, step).status.should.equal(0);
+
+	readText(box.curlLog).canFind("SHA256SUMS").should.equal(false);
+}
+
+unittest // codex already on PATH makes a non-default version's step a no-op without a download
+{
+	auto box = sandbox("present-other-version", "x86_64");
+	scope (exit)
+		rmdirRecurse(box.root);
+	writeExecutable(buildPath(box.bin, "codex"), "#!/bin/sh\necho 'codex-cli 1.0.0'\n");
+
+	foreach (step; (new CodexSetup(codexPackages, otherCodexVersion)).installSteps)
+		runIn(box, step).status.should.equal(0);
+
+	box.curlLog.exists.should.equal(false);
 }

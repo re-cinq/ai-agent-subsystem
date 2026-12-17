@@ -8,11 +8,11 @@ import agentcore.vendors.gemini.experiments : geminiExperimentsJson;
 import agentcore.vendors.gemini.mcp : geminiMcpServersJson;
 import agentcore.vendors.gemini.policy : geminiBypassPolicyToml;
 
-/// The gemini-cli release every run installs. Pinned, because a release can change
-/// what a headless run is allowed to do: 0.63.0 refuses, in non-interactive mode, any
-/// shell command whose flags appeared in an earlier command's output (its taint
-/// check runs after the policy, so the bypass policy cannot allow it), which left
-/// runs unable to use `grep -n` or `git -C` a few minutes in. Raise it deliberately.
+/// The gemini-cli release a run installs unless the operator picks another. Pinned,
+/// because a release can change what a headless run is allowed to do: 0.63.0 refuses,
+/// in non-interactive mode, any shell command whose flags appeared in an earlier
+/// command's output (its taint check runs after the policy, so the bypass policy
+/// cannot allow it), which left runs unable to use `grep -n` or `git -C` a few minutes in. Raise it deliberately.
 /// Re-read at 0.68.0 on 2026-11-11 (scheduler.ts, `hasTaintedOrBuildFileRisk()` in
 /// the bundle): after the policy engine allows a shell call, the scheduler turns
 /// ALLOW into DENY whenever the session is not interactive and the command carries a
@@ -27,8 +27,10 @@ enum geminiCliVersion = "0.62.0";
 /// is debian-slim with no node, so `npm install -g` cannot run where install
 /// steps run. What slim DOES have is curl and tar, and the @google/gemini-cli
 /// package is a dependency-free self-contained bundle (`bin` -> bundle/
-/// gemini.js, zero deps), so the tarball itself is the whole install: fetch,
-/// extract into the shared HOME, and drop a `node` wrapper on the path. The
+/// gemini.js, zero deps), so the tarball itself is the whole install: fetch it to a
+/// file, check it against the sha512 `dist.integrity` the registry lists for that
+/// version, extract into the shared HOME, and drop a `node` wrapper on the path. Any
+/// failure removes the tarball and installs nothing. The
 /// wrapper resolves $HOME at run time, in the main container, which is also
 /// the container that actually has node — gemini-cli needs node >= 20 there
 /// regardless of how it is installed. Guarded by `command -v` so a pre-baked
@@ -36,6 +38,14 @@ enum geminiCliVersion = "0.62.0";
 /// the step (`-e`, outside an `||` list, which would switch it off).
 final class GeminiSetup : AgentSetup, McpSettings
 {
+	private string cliVersion;
+
+	/// `cliVersion` is the gemini-cli release to install.
+	this(string cliVersion = geminiCliVersion) @safe
+	{
+		this.cliVersion = cliVersion;
+	}
+
 	/// gemini-cli has no flag for MCP servers; it reads them from `mcpServers` in its
 	/// settings. The init re-enters its own binary to merge this run's servers into the
 	/// CLI's user settings file (`initializerPath mcp-settings <file> mcpServers <servers>`): the
@@ -72,7 +82,7 @@ final class GeminiSetup : AgentSetup, McpSettings
 
 	override string[] requires() const @safe
 	{
-		return ["bash", "curl", "tar"];
+		return ["bash", "curl", "tar", "sha512sum", "base64"];
 	}
 
 	override string[][] installSteps() const @safe
@@ -80,8 +90,18 @@ final class GeminiSetup : AgentSetup, McpSettings
 		return [[
 			"bash", "-euo", "pipefail", "-c",
 			`command -v gemini >/dev/null 2>&1 && exit 0
-mkdir -p "$HOME/.local/share/gemini-cli" "$HOME/.local/bin"
-curl -fsSL "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-` ~ geminiCliVersion ~ `.tgz" | tar -xz -C "$HOME/.local/share/gemini-cli"
+share="$HOME/.local/share/gemini-cli"
+tarball="$share/gemini-cli.tgz"
+fail() { rm -f "$tarball"; echo "Gemini CLI ` ~ cliVersion ~ `: $1" >&2; exit 1; }
+mkdir -p "$share" "$HOME/.local/bin"
+metadata=$(curl -fsSL "https://registry.npmjs.org/@google/gemini-cli/` ~ cliVersion ~ `") || fail "cannot fetch its npm metadata"
+integrity=$(printf '%s' "$metadata" | tr -d ' \t\r\n' | grep -o '"integrity":"sha512-[A-Za-z0-9+/]*=*"' | cut -d'"' -f4 || true)
+expected=$(printf '%s' "${integrity#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n') || fail "npm integrity is not valid base64"
+[ "${#expected}" -eq 128 ] || fail "npm metadata lists no sha512 integrity"
+curl -fsSL -o "$tarball" "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-` ~ cliVersion ~ `.tgz" || fail "download failed"
+echo "$expected  $tarball" | sha512sum -c - >/dev/null || fail "download does not match its npm integrity"
+tar -xzf "$tarball" -C "$share"
+rm -f "$tarball"
 printf '#!/usr/bin/env bash\nexec node "$HOME/.local/share/gemini-cli/package/bundle/gemini.js" "$@"\n' > "$HOME/.local/bin/gemini"
 chmod +x "$HOME/.local/bin/gemini"`,
 		]];
@@ -95,7 +115,8 @@ version (unittest) import std.algorithm.searching : canFind;
 {
 	auto gemini = new GeminiSetup;
 	gemini.name.should.equal("gemini");
-	gemini.requires.should.equal(["bash", "curl", "tar"]);
+	gemini.requires.canFind("sha512sum").should.equal(true);
+	gemini.requires.canFind("base64").should.equal(true);
 
 	auto steps = gemini.installSteps;
 	steps.length.should.equal(1);
@@ -125,15 +146,19 @@ version (unittest) import std.algorithm.searching : canFind;
 version (unittest)
 {
 	import std.conv : octal;
-	import std.file : exists, mkdirRecurse, rmdirRecurse, setAttributes, symlink, tempDir, write;
+	import std.algorithm.iteration : filter;
+	import std.file : exists, mkdirRecurse, read, rmdirRecurse, setAttributes, symlink, tempDir, write;
 	import std.path : buildPath;
 	import std.process : Config, execute;
 
 	import agentcore.core.exec : findExecutable;
 
+	enum otherGeminiVersion = "0.61.0";
+
 	/// A throwaway pod in a temp dir: an empty HOME and a `bin` that is the whole PATH
-	/// (the tools the step may use, plus a stand-in `curl` running `curlScript`).
-	string geminiSandbox(string name, string curlScript)
+	/// (the tools the step may use, plus a stand-in `curl` that logs its calls, serves
+	/// each URL from `serve/` and exits 22, as `curl -f` does on a 404, for any other).
+	string geminiSandbox(string name)
 	{
 		const root = buildPath(tempDir, "agentcore-gemini-setup-" ~ name);
 		if (root.exists)
@@ -141,11 +166,30 @@ version (unittest)
 		const bin = buildPath(root, "bin");
 		mkdirRecurse(buildPath(root, "home"));
 		mkdirRecurse(bin);
-		foreach (tool; ["bash", "mkdir", "tar", "gzip", "chmod", "cat"])
+		foreach (tool; ["bash", "sh", "mkdir", "tar", "gzip", "chmod", "cat", "cp", "grep", "tr", "cut", "head",
+				"sha256sum", "sha512sum", "base64", "od", "sed", "rm", "mv"])
 			symlink(findExecutable(tool), buildPath(bin, tool));
-		write(buildPath(bin, "curl"), "#!/bin/sh\n" ~ curlScript);
+		write(buildPath(bin, "curl"), "#!/bin/sh\necho \"$@\" >> '" ~ geminiCurlLog(root) ~ `'
+out=
+url=
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-o) out="$2"; shift ;;
+		http*) url="$1" ;;
+	esac
+	shift
+done
+file='` ~ buildPath(root, "serve") ~ `'/"$(echo "$url" | tr '/:' '__')"
+[ -f "$file" ] || exit 22
+if [ -n "$out" ]; then cp "$file" "$out"; else cat "$file"; fi
+`);
 		setAttributes(buildPath(bin, "curl"), octal!755);
 		return root;
+	}
+
+	string geminiCurlLog(string root)
+	{
+		return buildPath(root, "curl.log");
 	}
 
 	auto runInGeminiSandbox(string root, string[] step)
@@ -154,32 +198,134 @@ version (unittest)
 		const path = buildPath(home, ".local", "bin") ~ ":" ~ buildPath(root, "bin");
 		return execute(step, ["HOME": home, "PATH": path], Config.newEnv);
 	}
+
+	void serveFile(string root, string url, string path)
+	{
+		import std.array : replace;
+		import std.file : copy;
+
+		mkdirRecurse(buildPath(root, "serve"));
+		copy(path, buildPath(root, "serve", url.replace("/", "_").replace(":", "_")));
+	}
+
+	string tarballUrl(string cliVersion)
+	{
+		return "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-" ~ cliVersion ~ ".tgz";
+	}
+
+	string metadataUrl(string cliVersion)
+	{
+		return "https://registry.npmjs.org/@google/gemini-cli/" ~ cliVersion;
+	}
+
+	/// A package tarball with an empty bundle/gemini.js, served at `cliVersion`'s URL.
+	string serveTarball(string root, string cliVersion)
+	{
+		const tarball = buildPath(root, "gemini-cli.tgz");
+		mkdirRecurse(buildPath(root, "npm", "package", "bundle"));
+		write(buildPath(root, "npm", "package", "bundle", "gemini.js"), "");
+		execute(["tar", "-czf", tarball, "-C", buildPath(root, "npm"), "package"]).status.should.equal(0);
+		serveFile(root, tarballUrl(cliVersion), tarball);
+		return tarball;
+	}
+
+	string integrityOf(const(void)[] bytes)
+	{
+		import std.base64 : Base64;
+		import std.digest.sha : sha512Of;
+
+		return "sha512-" ~ Base64.encode(sha512Of(cast(const(ubyte)[]) bytes)).idup;
+	}
+
+	/// What the registry answers for a version, on one line: a wrong `shasum` beside the
+	/// `integrity` wanted, which is left out when empty.
+	string metadataJson(string cliVersion, string integrity)
+	{
+		import std.array : replicate;
+
+		return `{"name":"@google/gemini-cli","version":"` ~ cliVersion ~ `","dist":{"shasum":"` ~ "b".replicate(40)
+			~ `","tarball":"` ~ tarballUrl(cliVersion) ~ `","fileCount":449,`
+			~ (integrity.length ? `"integrity":"` ~ integrity ~ `",` : "") ~ `"signatures":[]}}`;
+	}
 }
 
-unittest // npm tarball served by curl installs the gemini wrapper into ~/.local/bin
+unittest // gemini 0.62.0 and 0.61.0 install the wrapper when the npm integrity matches the tarball
 {
-	const root = geminiSandbox("download", "");
+	foreach (cliVersion; [geminiCliVersion, otherGeminiVersion])
+	{
+		const root = geminiSandbox("download-" ~ cliVersion);
+		scope (exit)
+			rmdirRecurse(root);
+		const tarball = serveTarball(root, cliVersion);
+		write(buildPath(root, "metadata.json"), metadataJson(cliVersion, integrityOf(read(tarball))));
+		serveFile(root, metadataUrl(cliVersion), buildPath(root, "metadata.json"));
+
+		foreach (step; (new GeminiSetup(cliVersion)).installSteps)
+			runInGeminiSandbox(root, step).status.should.equal(0);
+
+		[cliVersion,
+			buildPath(root, "home", ".local", "share", "gemini-cli", "package", "bundle", "gemini.js").exists ? "unpacked" : "not unpacked",
+			buildPath(root, "home", ".local", "bin", "gemini").exists ? "installed" : "not installed"]
+			.should.equal([cliVersion, "unpacked", "installed"]);
+	}
+}
+
+unittest // gemini installs and unpacks nothing when the npm integrity differs from the tarball, is absent or the metadata is missing
+{
+	import std.array : replace;
+
+	foreach (cliVersion; [geminiCliVersion, otherGeminiVersion])
+	{
+		const documents = [
+			"differing integrity": metadataJson(cliVersion, integrityOf("some other package")),
+			"no integrity": metadataJson(cliVersion, ""),
+			"missing metadata": "",
+		];
+
+		foreach (reason, document; documents)
+		{
+			const root = geminiSandbox("refused-" ~ cliVersion ~ reason.replace(" ", "-"));
+			scope (exit)
+				rmdirRecurse(root);
+			serveTarball(root, cliVersion);
+			foreach (served; [document].filter!(text => text.length))
+			{
+				write(buildPath(root, "metadata.json"), served);
+				serveFile(root, metadataUrl(cliVersion), buildPath(root, "metadata.json"));
+			}
+
+			const result = runInGeminiSandbox(root, (new GeminiSetup(cliVersion)).installSteps[0]);
+
+			[reason, result.status != 0 ? "fails" : "succeeds",
+				buildPath(root, "home", ".local", "bin", "gemini").exists ? "installed" : "not installed",
+				buildPath(root, "home", ".local", "share", "gemini-cli", "package").exists ? "unpacked" : "not unpacked"]
+				.should.equal([reason, "fails", "not installed", "not unpacked"]);
+		}
+	}
+}
+
+unittest // gemini already on PATH makes a non-default version's step a no-op without a download
+{
+	const root = geminiSandbox("present");
 	scope (exit)
 		rmdirRecurse(root);
-	const tarball = buildPath(root, "gemini-cli.tgz");
-	mkdirRecurse(buildPath(root, "npm", "package", "bundle"));
-	write(buildPath(root, "npm", "package", "bundle", "gemini.js"), "");
-	execute(["tar", "-czf", tarball, "-C", buildPath(root, "npm"), "package"]).status.should.equal(0);
-	write(buildPath(root, "bin", "curl"), "#!/bin/sh\ncat '" ~ tarball ~ "'\n");
+	write(buildPath(root, "bin", "gemini"), "#!/bin/sh\necho 1.0.0\n");
+	setAttributes(buildPath(root, "bin", "gemini"), octal!755);
 
-	foreach (step; (new GeminiSetup).installSteps)
+	foreach (step; (new GeminiSetup(otherGeminiVersion)).installSteps)
 		runInGeminiSandbox(root, step).status.should.equal(0);
 
-	buildPath(root, "home", ".local", "share", "gemini-cli", "package", "bundle", "gemini.js").exists
-		.should.equal(true);
-	buildPath(root, "home", ".local", "bin", "gemini").exists.should.equal(true);
+	geminiCurlLog(root).exists.should.equal(false);
 }
 
-unittest // failed npm download exits the step non-zero without writing the gemini wrapper
+unittest // a gemini tarball the registry does not serve fails the step without writing the wrapper
 {
-	const root = geminiSandbox("failed-download", "exit 22\n");
+	const root = geminiSandbox("failed-download");
 	scope (exit)
 		rmdirRecurse(root);
+
+	write(buildPath(root, "metadata.json"), metadataJson(geminiCliVersion, integrityOf("the package")));
+	serveFile(root, metadataUrl(geminiCliVersion), buildPath(root, "metadata.json"));
 
 	foreach (step; (new GeminiSetup).installSteps)
 		runInGeminiSandbox(root, step).status.should.not.equal(0);

@@ -12,6 +12,8 @@
 #      through the controller's prompt API, records its session id, ends on close as
 #      Succeeded, and refuses a finished run (409) or a caller without the token (401).
 #   H) a Station template with host access fails its Agent with the reason, and no Job.
+#   I) agent CLI versions: a codex-cli set in the agent-subsystem-versions ConfigMap reaches
+#      the next run's init.
 #   E) API versions: a v1alpha1 Agent is accepted with a deprecation warning, reads back
 #      at both v1alpha1 and v1beta1, and the controller runs it to Succeeded.
 #   G) GitHub webhooks: with the webhooks component applied, a signed issues.labeled delivery
@@ -114,6 +116,27 @@ k -n ai-agents get job "agent-job-$agent" >/dev/null 2>&1 && fail "a Job was cre
 k -n ai-agents delete agent "$agent" --wait=true
 k -n ai-agents delete station host-escape-station
 echo "  PASS  refused template: Agent Failed with the reason, no Job"
+
+echo "== Scenario I: the versions ConfigMap decides the CLI version the next run installs =="
+# Scenario A ran without the ConfigMap, on the compiled default. A refused version shows that
+# the init read the key, without a download.
+agent=cli-version-run
+k apply -f deploy/versions.yaml
+k -n ai-agents patch configmap agent-subsystem-versions --type merge -p '{"data":{"codex-cli":"latest"}}'
+k apply -f - <<'YAML'
+apiVersion: agents.re-cinq.com/v1beta1
+kind: Agent
+metadata: { name: cli-version-run, namespace: ai-agents }
+spec: { stationRef: mock-station }
+YAML
+phase="$(wait_terminal "$agent")"
+[ "$phase" = "Failed" ] || fail "cli-version agent phase is '$phase', expected Failed"
+init_log="$(k -n ai-agents logs "job/agent-job-$agent" -c init)"
+echo "$init_log" | grep -q "agent-subsystem-versions key codex-cli holds 'latest'" \
+	|| fail "the init did not refuse the ConfigMap's version (log: $init_log)"
+k -n ai-agents delete agent "$agent" --wait=true
+k apply -f deploy/versions.yaml
+echo "  PASS  the init read codex-cli from the ConfigMap and refused 'latest'"
 
 echo "== Scenario E: a v1alpha1 manifest is still served, deprecated, and runs =="
 agent=legacy-run
