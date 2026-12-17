@@ -211,7 +211,7 @@ private void informLoop(AgentInformerClient client, string ns, ControlSettings s
 			if (!firstWatch)
 				recordWatchReconnect();
 			firstWatch = false;
-			resourceVersion = watch(client, ns, settings, leadership, cache, resourceVersion);
+			watchFrom(client, ns, settings, leadership, cache, resourceVersion);
 			errorAttempt = 0;
 			backoff(watchBackoffBaseSeconds);
 		}
@@ -306,21 +306,22 @@ private void pruneAllStations(AgentInformerClient client, string ns, AgentCache 
 	}
 }
 
-/// Watch from `resourceVersion`, updating the cache and reconciling each change,
-/// returning the last resourceVersion seen so the next watch resumes from it. A
-/// 410 ERROR event raises WatchExpired so the caller resyncs.
-private string watch(AgentInformerClient client, string ns, ControlSettings settings, Leadership leadership,
-	AgentCache cache, string resourceVersion)
+/// Watch from `cursor`, updating the cache and reconciling each change, and leave in
+/// `cursor` the last resourceVersion seen, so the next watch resumes from it. The
+/// cursor moves with every event and not when the stream ends: a stream that breaks
+/// (a dropped connection, a TLS error) must not send the next watch back to where
+/// this one started, because the events since would be handled a second time and an
+/// ADDED of an Agent deleted since would get a Job again. A 410 ERROR event raises
+/// WatchExpired so the caller resyncs.
+private void watchFrom(AgentInformerClient client, string ns, ControlSettings settings, Leadership leadership,
+	AgentCache cache, ref string cursor)
 {
-	string lastVersion = resourceVersion;
-	client.watchAgents(ns, resourceVersion, (string line) {
+	client.watchAgents(ns, cursor, (string line) {
 		if (!leadership.isLeader)
 			return;
 		auto event = parseWatchLine(line);
 		enforce(event.type != "ERROR" || event.statusCode != 410,
 			new WatchExpired("watch ERROR event: resourceVersion too old (410 Gone)"));
-		if (event.resourceVersion.length)
-			lastVersion = event.resourceVersion;
 		switch (event.type)
 		{
 		case "ADDED":
@@ -342,10 +343,20 @@ private string watch(AgentInformerClient client, string ns, ControlSettings sett
 			}
 			break;
 		default:
-			break; // BOOKMARK only advanced lastVersion; unparseable lines are ignored
+			break; // BOOKMARK only advances the cursor; unparseable lines are ignored
 		}
+		// After the event is handled, so one that failed half way is delivered again.
+		if (event.resourceVersion.length)
+			cursor = event.resourceVersion;
 	});
-	return lastVersion;
+}
+
+/// `watchFrom` for a caller that only wants where the stream ended.
+private string watch(AgentInformerClient client, string ns, ControlSettings settings, Leadership leadership,
+	AgentCache cache, string resourceVersion)
+{
+	watchFrom(client, ns, settings, leadership, cache, resourceVersion);
+	return resourceVersion;
 }
 
 /// Reconcile every cached Agent against the current snapshot — the pass `sync`
@@ -646,6 +657,7 @@ version (unittest)
 	{
 		AgentListPage listPage;
 		string[] watchLines;
+		Exception watchBreaksWith; /// when set, the stream breaks with it after its lines, as a dropped connection does
 		Station station;
 		AgentDefinition definition;
 		Leadership flipLeaderOnCreate; /// when set, leadership drops after the first createJob
@@ -665,6 +677,8 @@ version (unittest)
 		{
 			foreach (line; watchLines)
 				onLine(line);
+			if (watchBreaksWith !is null)
+				throw watchBreaksWith;
 		}
 
 		Station getStation(string ns, string name)
@@ -909,6 +923,31 @@ unittest
 	cache.length.should.equal(1); // b remains; a added then deleted; c never upserted
 	cache.snapshot()[0].metadata.name.should.equal("b");
 	last.should.equal("4"); // resumes from the last resourceVersion seen
+}
+
+unittest
+{
+	// A stream that breaks keeps the place it reached: the next watch resumes after the
+	// last event handled, and does not replay every event since the last LIST. Replayed,
+	// an ADDED of an Agent deleted since is reconciled again and gets a Job nobody asked for.
+	auto client = stationClient();
+	client.watchLines = [
+		`{"type":"ADDED","object":{"metadata":{"name":"a","resourceVersion":"2"},"spec":{"stationRef":"stn"}}}`,
+		`{"type":"DELETED","object":{"metadata":{"name":"a","resourceVersion":"3"}}}`,
+	];
+	client.watchBreaksWith = new Exception("Peeking TLS stream");
+
+	auto leadership = new Leadership;
+	leadership.isLeader = true;
+	auto cache = new AgentCache;
+	string cursor = "1";
+	try
+		watchFrom(client, "ai-agents", ControlSettings("img"), leadership, cache, cursor);
+	catch (Exception)
+	{
+	}
+
+	cursor.should.equal("3");
 }
 
 unittest

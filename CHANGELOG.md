@@ -6,6 +6,10 @@ the npm package versions.
 
 ## Unreleased
 
+### Fixed
+
+- **A watch that breaks no longer starts runs again.** When the controller's watch of Agents ended with an error (a dropped connection, a TLS error), the next watch resumed from the last full list and handled every event since a second time, so each Agent deleted in between got a Job again, whose pods failed to start because the Secret key of their finished run was gone. The watch now resumes after the last event it handled.
+
 ## v0.24.0
 
 ### Added
