@@ -2,12 +2,12 @@
 controller:
   image:
     repository: ghcr.io/re-cinq/ai-agent-controller
-    digest: sha256:44f21243d7856511afdebfd6de2b1ba8793d606779d890c16e18cc14cdcfe52f
+    digest: sha256:65abc17fccf1acd10cb03f06cc271b069cbd7d504e6ea5531522ecd6bace5055
   # A PodMonitor for a cluster that runs the Prometheus operator.
   podMonitor: { enabled: false }
 
 # Injected into each run pod as the init container that provides the agent runtime.
-agentImage: ghcr.io/re-cinq/ai-agent@sha256:d261da42e6cb2b2e026b3565d0d17cd8ec4d62fc2708379ebc2adce62ab96418
+agentImage: ghcr.io/re-cinq/ai-agent@sha256:a4df1a7d043edb3f264482384bacc5412f44573350cee76603bcce35aaf3139f
 
 # The agent CLI version each vendor's runs install, read from the agent-subsystem-versions
 # ConfigMap when a run's pod starts. Override one to move or roll back that CLI. The defaults are

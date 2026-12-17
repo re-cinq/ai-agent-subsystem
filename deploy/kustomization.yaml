@@ -20,4 +20,4 @@ resources:
 # and pins the AGENT_IMAGE the controller injects, in controller.yaml.
 images:
   - name: ghcr.io/re-cinq/ai-agent-controller
-    digest: sha256:44f21243d7856511afdebfd6de2b1ba8793d606779d890c16e18cc14cdcfe52f
+    digest: sha256:65abc17fccf1acd10cb03f06cc271b069cbd7d504e6ea5531522ecd6bace5055
