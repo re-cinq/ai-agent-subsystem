@@ -25,7 +25,7 @@ cli:
 ```
 
 ```sh
-helm upgrade ai-agent-subsystem oci://ghcr.io/re-cinq/charts/ai-agent-subsystem --version 0.24.0 \
+helm upgrade ai-agent-subsystem oci://ghcr.io/re-cinq/charts/ai-agent-subsystem --version 0.24.1 \
   --namespace default --values my-values.yaml
 ```
 
