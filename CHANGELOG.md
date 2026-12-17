@@ -6,6 +6,8 @@ the npm package versions.
 
 ## Unreleased
 
+## v0.24.0
+
 ### Added
 
 - **Each install chooses its agent CLI versions.** The `cli.*` chart values, or the `*-cli` keys of the `agent-subsystem-versions` ConfigMap, now decide which Claude, Codex, Gemini or OpenCode CLI the next run installs, with no subsystem release or controller restart. The defaults are unchanged. A Claude or Codex version other than the default is checked against the SHA-256 its vendor publishes. See [Choose CLI versions](https://re-cinq.github.io/ai-agent-subsystem/tasks/choose-cli-versions/).
