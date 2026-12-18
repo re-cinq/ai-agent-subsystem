@@ -49,6 +49,10 @@ enum geminiMcpSettingsPath = "/agent/.gemini/settings.json";
 /// config under the shared `$HOME`'s XDG config dir. Only the `mcp` key is rewritten.
 enum opencodeMcpSettingsPath = "/agent/.config/opencode/opencode.json";
 
+/// Where the init (McpTool) merges a recipe's MCP servers for Pi: its global `mcp.json`
+/// under the shared `$HOME`. Only the `mcpServers` key is rewritten.
+enum piMcpSettingsPath = "/agent/.pi/agent/mcp.json";
+
 /// Where the init writes gemini-cli's experiments file and where the agent's
 /// `GEMINI_EXP` points: under the shared `$HOME`, so the init's write is the agent's
 /// read.

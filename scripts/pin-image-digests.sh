@@ -103,7 +103,7 @@ python3 - "$repo" "$chart/values.yaml" "$repo/deploy/versions.yaml" <<'PY'
 import re, sys
 repo, values, versions = sys.argv[1:4]
 pins = {}
-for vendor in ("claude", "codex", "gemini"):
+for vendor in ("claude", "codex", "gemini", "pi"):
     source = open(f"{repo}/packages/agentcore/source/agentcore/vendors/{vendor}/setup.d").read()
     match = re.search(r'enum ' + vendor + r'CliVersion = "([^"]+)";', source)
     if not match:

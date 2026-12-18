@@ -3,7 +3,7 @@
 **The cheapest, most boring way to run coding agents on Kubernetes.**
 
 A run *is* a Kubernetes resource. Create an `Agent`, and a reconciling controller runs Claude Code,
-Codex or Gemini CLI against your repo and writes the result to the Agent's `status`. Nothing else
+Codex, Gemini, OpenCode or Pi CLI against your repo and writes the result to the Agent's `status`. Nothing else
 to operate: no database, no backend service, no UI to host.
 
 Documentation: https://re-cinq.github.io/ai-agent-subsystem/

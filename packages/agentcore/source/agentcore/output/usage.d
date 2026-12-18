@@ -1,6 +1,7 @@
 module agentcore.output.usage;
 
 import std.algorithm.iteration : filter, map, splitter;
+import std.algorithm.searching : countUntil;
 import std.array : array;
 
 import vibe.data.json : Json, parseJsonString;
@@ -26,8 +27,9 @@ struct ModelCost
 
 /// The usage reports in a run's output: Claude's `result` event with `usage`,
 /// `total_cost_usd` or `modelUsage`, Gemini's `result` with `stats`, and Codex's
-/// `turn.completed` with `usage`. A line is either the bare event (a batch run) or the
-/// supervisor's `{"source":…,"event":…}` envelope around it; any other line is skipped.
+/// `turn.completed` with `usage`, and Pi's `agent_end` unless it will retry. A line is either
+/// the bare event (a batch run) or the supervisor's `{"source":…,"event":…}` envelope around
+/// it; any other line is skipped.
 Json[] usageReports(string output)
 {
 	return output.splitter('\n').map!eventOf.filter!isUsageReport.array;
@@ -47,27 +49,26 @@ Json finalUsageReport(string output)
 	return reports.length ? reports[$ - 1] : Json.undefined;
 }
 
-/// Tokens per model from the final Claude (`modelUsage`) or Gemini (`stats.models`) usage
-/// report in `output`. Codex names no model in its report, so it gives none.
+/// Tokens per model from the final Claude (`modelUsage`), Gemini (`stats.models`) or Pi
+/// (`agent_end` assistant messages) usage report in `output`. Codex names no model in its
+/// report, so it gives none.
 ModelTokens[] tokensByModel(string output)
 {
 	auto report = finalUsageReport(output);
 	return modelTokens(field(report, "modelUsage"),
 		["inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"])
-		~ modelTokens(field(field(report, "stats"), "models"), ["input_tokens", "output_tokens", "cached", ""]);
+		~ modelTokens(field(field(report, "stats"), "models"), ["input_tokens", "output_tokens", "cached", ""])
+		~ piModelTokens(field(report, "messages"));
 }
 
 /// Cost per model from the `modelUsage.<model>.costUSD` of Claude's final usage report in
-/// `output`. A model that reports no numeric cost gives none: unknown is not zero.
+/// `output`, or from the summed `usage.cost.total` of each model's assistant messages in Pi's
+/// `agent_end`. A model that reports no numeric cost gives none, and a Pi model with any
+/// assistant message lacking one gives none: unknown is not zero, and a partial sum understates.
 ModelCost[] costByModel(string output)
 {
-	auto models = field(finalUsageReport(output), "modelUsage");
-	if (models.type != Json.Type.object)
-		return [];
-	ModelCost[] costs;
-	foreach (string model, usage; models)
-		costs ~= isNumber(field(usage, "costUSD")) ? [ModelCost(model, number(field(usage, "costUSD")))] : [];
-	return costs;
+	auto report = finalUsageReport(output);
+	return claudeModelCosts(field(report, "modelUsage")) ~ piModelCosts(field(report, "messages"));
 }
 
 /// The field `key` of a JSON object; undefined when `object` is not an object or lacks it.
@@ -118,6 +119,8 @@ private bool isUsageReport(Json event)
 		return has("usage") || has("total_cost_usd") || has("modelUsage") || has("stats");
 	case "turn.completed":
 		return has("usage");
+	case "agent_end":
+		return !field(event, "willRetry").opt!bool(false);
 	default:
 		return false;
 	}
@@ -136,6 +139,81 @@ private ModelTokens[] modelTokens(Json models, string[4] keys)
 		tokens ~= ModelTokens(model, count(keys[0]), count(keys[1]), count(keys[2]), count(keys[3]));
 	}
 	return tokens;
+}
+
+private ModelCost[] claudeModelCosts(Json models)
+{
+	if (models.type != Json.Type.object)
+		return [];
+	ModelCost[] costs;
+	foreach (string model, usage; models)
+		costs ~= isNumber(field(usage, "costUSD")) ? [ModelCost(model, number(field(usage, "costUSD")))] : [];
+	return costs;
+}
+
+/// A Pi assistant message's model and its `usage` object.
+private struct ModelUsage
+{
+	string model;
+	Json usage;
+}
+
+/// The assistant messages of Pi's `agent_end` that carry usage, in order; any other message is skipped.
+private ModelUsage[] assistantUsages(Json messages)
+{
+	if (messages.type != Json.Type.array)
+		return [];
+	ModelUsage[] usages;
+	foreach (message; messages)
+	{
+		auto usage = field(message, "usage");
+		if (field(message, "role").opt!string("") == "assistant" && usage.type == Json.Type.object)
+			usages ~= ModelUsage(field(message, "model").opt!string(""), usage);
+	}
+	return usages;
+}
+
+/// The entry for `model` in `entries`, appended when it is the model's first appearance.
+private ref Entry entryFor(Entry)(ref Entry[] entries, string model)
+{
+	auto position = entries.map!(each => each.model).countUntil(model);
+	if (position < 0)
+	{
+		entries ~= Entry(model);
+		position = entries.length - 1;
+	}
+	return entries[position];
+}
+
+/// One entry per model among Pi's assistant messages, in order of first appearance,
+/// summing that model's counts.
+private ModelTokens[] piModelTokens(Json messages)
+{
+	ModelTokens[] tokens;
+	foreach (assistant; assistantUsages(messages))
+	{
+		auto usage = assistant.usage;
+		auto entry = &tokens.entryFor(assistant.model);
+		entry.input += number(field(usage, "input"));
+		entry.output += number(field(usage, "output"));
+		entry.cacheRead += number(field(usage, "cacheRead"));
+		entry.cacheWrite += number(field(usage, "cacheWrite"));
+	}
+	return tokens;
+}
+
+private ModelCost[] piModelCosts(Json messages)
+{
+	ModelCost[] costs;
+	bool[string] unpriced;
+	foreach (assistant; assistantUsages(messages))
+	{
+		auto total = field(field(assistant.usage, "cost"), "total");
+		if (!isNumber(total))
+			unpriced[assistant.model] = true;
+		costs.entryFor(assistant.model).usd += number(total);
+	}
+	return costs.filter!(cost => cost.model !in unpriced).array;
 }
 
 unittest // a Claude result, bare or in its envelope, gives each model's four counts
@@ -197,4 +275,25 @@ unittest // non-numeric counts read as 0
 		~ `"cacheReadInputTokens":1.5}}}`;
 
 	tokensByModel(result).should.equal([ModelTokens("m1", 0, 0, 1.5, 0)]);
+}
+
+unittest // a recorded pi run gives its model's input, output and cache counts from agent_end
+{
+	tokensByModel(import("events/pi-cli.jsonl")).should.equal([ModelTokens("gpt-6-luna", 1152, 5, 0, 0)]);
+}
+
+unittest // a recorded pi run gives its model's cost from agent_end
+{
+	costByModel(import("events/pi-cli.jsonl")).should.equal([ModelCost("gpt-6-luna", 0.00011770000000000001)]);
+}
+
+unittest // two pi assistant messages of one model sum their tokens and cost, and a model without a numeric cost gives no cost
+{
+	const output = `{"type":"agent_end","messages":[`
+		~ `{"role":"assistant","model":"m1","usage":{"input":10,"output":1,"cacheRead":0,"cacheWrite":0,"cost":{"total":0.5}}},`
+		~ `{"role":"assistant","model":"m1","usage":{"input":20,"output":2,"cacheRead":3,"cacheWrite":0,"cost":{"total":0.25}}},`
+		~ `{"role":"assistant","model":"m2","usage":{"input":5}}]}`;
+
+	tokensByModel(output).should.equal([ModelTokens("m1", 30, 3, 3, 0), ModelTokens("m2", 5, 0, 0, 0)]);
+	costByModel(output).should.equal([ModelCost("m1", 0.75)]);
 }

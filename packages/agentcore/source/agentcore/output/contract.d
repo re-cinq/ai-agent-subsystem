@@ -22,14 +22,20 @@ void enforceEventContract(string provider, const string[] lines)
 	const terminalName = rule.terminals.join(" or ");
 	const terminalIndex = events.countUntil!(event => rule.terminals.canFind(consumedEvent(event)));
 	enforce(terminalIndex >= 0, provider ~ " stream is missing its " ~ terminalName ~ " line");
-	enforce(terminalIndex == events.length - 1, provider ~ " stream must end with its " ~ terminalName ~ " line");
-	const terminal = terminalFor(provider, lines[$ - 1]);
+	const trailerNames = rule.trailers.join(" then ");
+	enforce(terminalIndex == cast(long) events.length - 1 - cast(long) rule.trailers.length
+			&& events[terminalIndex + 1 .. $].map!consumedEvent.array == rule.trailers,
+		provider ~ " stream must end with its " ~ (rule.trailers.length > 0 ? trailerNames : terminalName) ~ " line");
+	const terminal = terminalFor(provider, lines[terminalIndex]);
 	switch (provider)
 	{
 	case "claude":
 		return enforceClaudeResult(events, terminal);
 	case "codex":
 		return enforceCodexTurn(events, terminal);
+	case "pi":
+		enforce(terminal.reached, "pi agent_end line is not terminal");
+		return;
 	default:
 		const status = events[$ - 1]["status"].opt!string;
 		enforce((status == "success" || status == "error") && terminal == Terminal(true, status == "success"),
@@ -37,18 +43,21 @@ void enforceEventContract(string provider, const string[] lines)
 	}
 }
 
-/// How a provider's CLI stream opens and which event types end it.
+/// How a provider's CLI stream opens and which event types end it, followed by the
+/// trailer events that must close the stream after it.
 private struct StreamRule
 {
 	string provider;
 	string first;
 	string[] terminals;
+	string[] trailers;
 }
 
 private immutable StreamRule[] streamRules = [
 	StreamRule("claude", "system/init", ["result"]),
 	StreamRule("gemini", "init", ["result"]),
 	StreamRule("codex", "thread.started", ["turn.completed", "turn.failed"]),
+	StreamRule("pi", "session", ["agent_end"], ["agent_settled"]),
 ];
 
 /// Enforce what a codex stream's last line adds to the shared sequence rules: a completed
@@ -79,7 +88,7 @@ private void enforceClaudeResult(const Json[] events, Terminal terminal)
 /// with the JSON types it expects.
 void enforceConsumerContract(string provider, const string[] lines)
 {
-	enforce(["claude", "codex", "gemini"].canFind(provider), "no consumer contract for provider " ~ provider);
+	enforce(["claude", "codex", "gemini", "pi"].canFind(provider), "no consumer contract for provider " ~ provider);
 	foreach (event; lines.map!parseJsonString)
 		foreach (field; consumerFields.filter!(field => (field.provider == provider || field.provider == anyProvider)
 				&& field.event == consumedEvent(event)))
@@ -115,6 +124,8 @@ enum anyProvider = "*";
 /// Floor parses no codex line yet, so a codex run's final text and usage don't reach it (CLI
 /// or batch); the codex rows pin the minimum a parser would need: the turn's token usage and
 /// the agent_message text.
+/// Field paths cannot reach into arrays, so pi's `messages` contents are pinned by the usage and
+/// terminal tests instead.
 immutable ConsumerField[] consumerFields = [
 	ConsumerField("claude", "result", "type", FieldKind.string_),
 	ConsumerField("claude", "result", "result", FieldKind.string_),
@@ -161,6 +172,11 @@ immutable ConsumerField[] consumerFields = [
 	ConsumerField("codex", "turn.completed", "usage.cached_input_tokens", FieldKind.number),
 	ConsumerField("codex", "turn.completed", "usage.output_tokens", FieldKind.number),
 	ConsumerField("codex", "item.completed/agent_message", "item.text", FieldKind.string_),
+	ConsumerField("pi", "session", "type", FieldKind.string_),
+	ConsumerField("pi", "session", "id", FieldKind.string_),
+	ConsumerField("pi", "agent_end", "type", FieldKind.string_),
+	ConsumerField("pi", "agent_end", "willRetry", FieldKind.bool_),
+	ConsumerField("pi", "agent_settled", "aborted", FieldKind.bool_),
 	ConsumerField(anyProvider, "lifecycle", "kind", FieldKind.string_),
 	ConsumerField(anyProvider, "lifecycle", "phase", FieldKind.string_),
 	ConsumerField(anyProvider, "lifecycle", "status", FieldKind.string_),
@@ -465,4 +481,34 @@ unittest // codex agent_message item with text as an array of parts is rejected
 	({ enforceConsumerContract("codex", recorded[0 .. 2] ~ item.toString ~ recorded[3]); })
 		.should.throwException!Exception
 		.withMessage.equal("codex item.completed/agent_message field item.text must be a string");
+}
+
+unittest // recorded pi cli success and api error streams pass the event contract
+{
+	({
+		enforceEventContract("pi", import("events/pi-cli.jsonl").splitLines);
+		enforceEventContract("pi", import("events/pi-cli-error.jsonl").splitLines);
+	}).should.not.throwAnyException;
+}
+
+unittest // recorded pi cli success and api error streams satisfy the consumer contract
+{
+	({
+		enforceConsumerContract("pi", import("events/pi-cli.jsonl").splitLines);
+		enforceConsumerContract("pi", import("events/pi-cli-error.jsonl").splitLines);
+	}).should.not.throwAnyException;
+}
+
+unittest // pi stream with a line after agent_settled is rejected
+{
+	const recorded = import("events/pi-cli.jsonl").splitLines;
+	({ enforceEventContract("pi", recorded ~ recorded[$ - 1]); }).should.throwException!Exception
+		.withMessage.equal("pi stream must end with its agent_settled line");
+}
+
+unittest // pi stream without agent_settled after agent_end is rejected
+{
+	const recorded = import("events/pi-cli.jsonl").splitLines;
+	({ enforceEventContract("pi", recorded[0 .. $ - 1]); }).should.throwException!Exception
+		.withMessage.equal("pi stream must end with its agent_settled line");
 }

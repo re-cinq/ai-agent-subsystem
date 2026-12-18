@@ -17,7 +17,7 @@ ai-agent-subsystem/
 │   │       ├── crds/              #   CR types + schema (UDAs)
 │   │       ├── reconcile/         #   decide() state machine, driver, pruning, concurrency
 │   │       ├── kube/              #   KubeClient, Job builder, JSON bodies, bundle paths
-│   │       ├── vendors/           #   agent adapters + installers (claude/codex/gemini/opencode/exec)
+│   │       ├── vendors/           #   agent adapters + installers (claude/codex/gemini/opencode/pi/exec)
 │   │       ├── tools/             #   init-container tools (supervisor/git/agent/skills/conversation)
 │   │       ├── pkgmanager/        #   apt/dnf/apk detection + bootstrap
 │   │       ├── batch/             #   batch providers (anthropic, gemini, openai), result -> CLI event translation

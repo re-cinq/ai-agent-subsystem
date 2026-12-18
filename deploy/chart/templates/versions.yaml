@@ -11,4 +11,5 @@ data:
   claude-cli: {{ .Values.cli.claude | quote }}
   codex-cli: {{ .Values.cli.codex | quote }}
   gemini-cli: {{ .Values.cli.gemini | quote }}
+  pi-cli: {{ .Values.cli.pi | quote }}
   opencode-cli: {{ .Values.cli.opencode | quote }}

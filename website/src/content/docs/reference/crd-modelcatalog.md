@@ -60,7 +60,7 @@ Only the leader replica refreshes the catalog: once right after it becomes leade
 controller Deployment. A key mapped by a new AgentDefinition shows up at the next refresh. A refresh
 that fails as a whole (for example the AgentDefinition list is denied) is retried after 30 seconds.
 
-The `opencode` and `exec` models are not listed.
+The `opencode`, `pi` and `exec` models are not listed.
 
 ## On Microsoft Foundry
 

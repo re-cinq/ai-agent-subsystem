@@ -1,5 +1,9 @@
 module agentcore.crds.agent_resources;
 
+import std.algorithm.iteration : map;
+import std.algorithm.searching : canFind;
+import std.array : array;
+
 import agentcore.crds.schema;
 import agentcore.crds.env_var : EnvVar;
 import agentcore.crds.secret_ref : SecretRef;
@@ -34,6 +38,25 @@ struct AgentResources
 	// state into the vendor's stateDir and the adapter resumes it. Opaque to the
 	// subsystem — what the id groups is the consumer's business.
 	@optional ConversationRef conversation;
+}
+
+/// Whether `resources` sets `name` itself, as an `env` variable or a `secrets` entry.
+bool declaresEnvName(const AgentResources resources, string name) @safe pure
+{
+	return resources.env.canFind!(variable => variable.name == name)
+		|| resources.secrets.canFind!(secret => secret.name == name);
+}
+
+version (unittest) import fluent.asserts;
+
+@safe unittest // an env variable or a secret entry declares its name, any other name is undeclared
+{
+	AgentResources resources;
+	resources.env = [EnvVar("FROM_ENV", "value")];
+	resources.secrets = [SecretRef("FROM_SECRET", "key")];
+
+	["FROM_ENV", "FROM_SECRET", "OTHER"].map!(name => resources.declaresEnvName(name)).array
+		.should.equal([true, true, false]);
 }
 
 @safe unittest

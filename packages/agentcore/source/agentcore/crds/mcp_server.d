@@ -112,8 +112,8 @@ string headerEnvName(in McpServer server) @safe pure
 }
 
 /// Why `servers` cannot be handed to the `vendor` agent CLI, or "" when they can. The
-/// exec runner has no CLI to read them and Codex speaks no sse — without this check those
-/// servers would be dropped without a word. Each entry needs a unique name that every
+/// exec runner has no CLI to read them and Codex and Pi speak no sse — without this check
+/// those servers would be dropped without a word. Each entry needs a unique name that every
 /// CLI's config accepts as a key, and the field its transport connects through. Two
 /// credentials whose names fold to the same pod env var (`a-b`/`C` and `a`/`B-C`, or
 /// servers `Tools` and `tools`) are refused unless they carry the same secret: the
@@ -134,8 +134,8 @@ string mcpViolation(in McpServer[] servers, string vendor) @safe pure
 			return "resources.mcp_servers entry has no name";
 		if (!server.name.all!(c => c.isAlphaNum || c == '_' || c == '-'))
 			return "resources.mcp_servers name \"" ~ server.name ~ "\" may only hold letters, digits, _ and -";
-		if (vendor == "codex" && server.transport == McpTransport.sse)
-			return "resources.mcp_servers \"" ~ server.name ~ "\": codex does not support sse, use http";
+		if ((vendor == "codex" || vendor == "pi") && server.transport == McpTransport.sse)
+			return "resources.mcp_servers \"" ~ server.name ~ "\": " ~ vendor ~ " does not support sse, use http";
 		if (seen.canFind(server.name))
 			return "resources.mcp_servers name \"" ~ server.name ~ "\" is not unique";
 		seen ~= server.name;
@@ -217,6 +217,14 @@ string mcpViolation(in McpServer[] servers, string vendor) @safe pure
 		`resources.mcp_servers "sse" needs a url for sse`,
 		`resources.mcp_servers "local" needs a command for stdio`,
 	]);
+}
+
+@safe unittest // refuses sse for pi with "use http" and accepts http
+{
+	[
+		mcpViolation([McpServer("events", McpTransport.sse, "", null, "https://x/sse", "")], "pi"),
+		mcpViolation([McpServer("events", McpTransport.http, "", null, "https://x/mcp", "")], "pi"),
+	].should.equal([`resources.mcp_servers "events": pi does not support sse, use http`, ""]);
 }
 
 @safe unittest

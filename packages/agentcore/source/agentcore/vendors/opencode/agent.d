@@ -1,8 +1,7 @@
 module agentcore.vendors.opencode.agent;
 
-import std.algorithm.searching : startsWith;
-
 import agentcore.vendors.base.agent : Agent, ConversationArgs;
+import agentcore.core.vendor : routedModel;
 import agentcore.crds.agent_definition_spec : AgentDefinitionSpec;
 
 /// OpenCode CLI adapter: `opencode run --format json …`. `--format json` emits the
@@ -43,25 +42,12 @@ final class OpenCodeAgent : Agent
 		in ConversationArgs conv) const @safe
 	{
 		string[] cmd = ["opencode", "run", "--format", "json"];
-		const model = opencodeModel(recipe.model);
+		const model = routedModel(recipe.model, "opencode");
 		if (model.length)
 			cmd ~= ["--model", model];
 		cmd ~= ["--", renderedPrompt];
 		return cmd;
 	}
-}
-
-/// The provider/model OpenCode's `--model` expects, recovered from the routing
-/// id: `opencode/<provider>/<model>` yields `<provider>/<model>`, while a bare
-/// `opencode` (the routing signal with no model) means "use OpenCode's default".
-private string opencodeModel(string model) @safe pure
-{
-	enum prefix = "opencode/";
-	if (model.startsWith(prefix))
-		return model[prefix.length .. $];
-	if (model == "opencode")
-		return "";
-	return model;
 }
 
 version (unittest) import fluent.asserts;

@@ -41,6 +41,39 @@ The recipe. It has a `spec` and no `status`.
 | `skills_source_authorization_secret` | string | An `agent-secrets` key whose value the init sends as the `Authorization` header of each `<source>/<name>.tar.gz` download, for a registry that serves each caller its own version of a skill. Only the init container gets it (as `AGENT_SKILLS_AUTHORIZATION`); the agent container does not. Empty means the downloads carry no credential. The settings and hook bundle fetches never send it. |
 | `conversation` | object | `{source, id?, pin?, headers_secret?}` — a previous run this one continues. The init restores its state before the agent starts; the supervisor saves this run's own state as `pin`. `id` is opaque to the subsystem. |
 
+### Pi models
+
+A `model` of `pi` or `pi/<provider>/<model>` runs the [Pi](https://pi.dev) coding agent, for example
+`pi/anthropic/claude-sonnet-4-6` or `pi/openrouter/qwen/qwen3-coder`. A bare `pi` uses Pi's own
+default model. See [pluggable agents](../concepts/agent-runtime.md#pluggable-agents) for how the
+id reaches the CLI.
+
+A Pi definition must map the key of its provider in `resources.secrets` (or set it in
+`resources.env`). The key reaches the run only as an environment variable from a secret reference:
+the subsystem never passes it as `--api-key` and never writes Pi's `auth.json`. A definition
+without the key fails the Agent before any Job starts with
+`pi model <model> needs a resources.secrets entry named <name>`, for example
+`pi model pi/anthropic/claude-sonnet-4-6 needs a resources.secrets entry named ANTHROPIC_API_KEY`.
+The same check runs for a Pi `modelFallback`, prefixed `modelFallback: `.
+
+| Provider in the model id | Accepted names, first one in the message |
+| --- | --- |
+| `anthropic` | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_OAUTH_TOKEN`; on Foundry `ANTHROPIC_FOUNDRY_API_KEY` |
+| `openai` | `OPENAI_API_KEY`; on Foundry `AZURE_OPENAI_API_KEY` |
+| `azure` | `AZURE_OPENAI_API_KEY` |
+| `google` | `GEMINI_API_KEY` |
+| `openrouter` | `OPENROUTER_API_KEY` |
+| `mistral`, `groq`, `xai`, `deepseek`, `together`, `fireworks` | `MISTRAL_API_KEY`, `GROQ_API_KEY`, `XAI_API_KEY`, `DEEPSEEK_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY` |
+
+The other providers follow Pi's own list of key variables, which
+[`vendors/pi/credentials.d`](https://github.com/re-cinq/ai-agent-subsystem/blob/main/packages/agentcore/source/agentcore/vendors/pi/credentials.d)
+copies. A provider that signs in another way is not checked: `google-vertex` (application default
+credentials), `amazon-bedrock` (AWS credentials, which the definition maps itself), and a bare `pi`.
+For those a missing credential shows up as a failed run.
+
+Pi runs follow the cluster's [Microsoft Foundry switch](../tasks/run-on-foundry.md#pi). Batch
+execution does not accept pi models.
+
 ### `spec.batch`
 
 | Field | Type | Default | Notes |
@@ -59,8 +92,9 @@ fails the Agent with `batch execution does not support <field>` when the definit
 - `resources.repos`, `resources.mcp_servers`, `resources.skills` or `resources.conversation`
 - `output.watch`
 - the `exec` model
-- an opencode model, rejected with `batch execution does not support opencode models`. Claude,
-  Gemini and Codex-routed (OpenAI) models are accepted.
+- an opencode or pi model, rejected with `batch execution does not support opencode models` or
+  `batch execution does not support pi models`. Claude, Gemini and Codex-routed (OpenAI) models are
+  accepted.
 
 `output.schema` is allowed: it is sent as the request's structured-output format
 (`output_config.format` of type `json_schema` for Claude, `generationConfig.responseJsonSchema` with
@@ -71,7 +105,7 @@ fails the Agent with `batch execution does not support <field>` when the definit
 [enabling batch](../tasks/batch-runs.md#enable-batch-on-the-controller).
 
 The model checked is the run's model: an Agent's `spec.model` overrides the definition's, as for a
-Job, so an Agent that overrides a batch recipe with an opencode model fails with the same
+Job, so an Agent that overrides a batch recipe with an opencode or pi model fails with the same
 reason. An Agent that sets `spec.files` on a batch recipe fails with
 `batch execution does not support files`, since there is no workspace to download them into.
 

@@ -1,5 +1,6 @@
 module agentcore.batch.provider;
 
+import std.conv : to;
 import vibe.data.json : Json;
 
 import agentcore.core.vendor : Vendor;
@@ -138,7 +139,8 @@ BatchVendor batchVendor(Vendor vendor) @safe pure
 		return BatchVendor("gemini", "GEMINI_API_KEY");
 	case Vendor.exec:
 	case Vendor.opencode:
-		enforce(false, "no batch API for vendor " ~ (vendor == Vendor.exec ? "exec" : "opencode"));
+	case Vendor.pi:
+		enforce(false, "no batch API for vendor " ~ vendor.to!string);
 		assert(0);
 	}
 }

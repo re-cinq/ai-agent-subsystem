@@ -12,7 +12,7 @@ import vibe.data.json;
 import agentcore.crds.agent : Agent;
 import agentcore.crds.agent_definition : AgentDefinition;
 import agentcore.crds.agent_definition_spec : AgentDefinitionSpec;
-import agentcore.crds.agent_resources : AgentResources;
+import agentcore.crds.agent_resources : AgentResources, declaresEnvName;
 import agentcore.crds.output_selector : OutputSelector;
 import agentcore.crds.output_watch : OutputWatch;
 import agentcore.crds.output_sink : OutputSink;
@@ -900,13 +900,6 @@ private ProviderSecretKeys vendorProviderSecrets(const Object vendor) @safe
 	if (auto withOptional = cast(const AgentOptionalSecrets) vendor)
 		return ProviderSecretKeys(withOptional.optionalSecrets.dup, withOptional.vendorKey);
 	return ProviderSecretKeys.init;
-}
-
-/// Whether the recipe sets `name` itself, as an env variable or a secret.
-private bool declaresEnvName(const AgentResources resources, string name) @safe
-{
-	return resources.env.canFind!(variable => variable.name == name)
-		|| resources.secrets.canFind!(secret => secret.name == name);
 }
 
 private Json runEnv(Agent agent, Station station, AgentDefinitionSpec recipe,
@@ -2555,6 +2548,31 @@ unittest // a gpt-5-codex run with secret OPENAI_API_KEY=openai-key also gets CO
 		.should.equal("openai-key");
 }
 
+unittest // a pi openrouter run reads OPENROUTER_API_KEY from Secret agent-secrets key openrouter-key and PI_OFFLINE=1, with no key name or --api-key in command or args
+{
+	import std.algorithm : canFind, filter, map;
+	import std.array : array, join;
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	definition.spec.model = "pi/openrouter/qwen/qwen3-coder";
+	definition.spec.resources.secrets = [SecretRef("OPENROUTER_API_KEY", "openrouter-key")];
+
+	auto container = agentContainer(buildJob(agent, station, definition, "img"));
+	string[] argv;
+	foreach (field; ["command", "args"])
+		if (field in container)
+			argv ~= container[field].get!(Json[]).map!(arg => arg.get!string).array;
+
+	[
+		envSecretName(container, "OPENROUTER_API_KEY"),
+		envSecretKey(container, "OPENROUTER_API_KEY"),
+		envValues(container, "PI_OFFLINE").join(","),
+		argv.filter!(arg => arg.canFind("openrouter-key") || arg.canFind("--api-key")).array.join(","),
+	].should.equal(["agent-secrets", "openrouter-key", "1", ""]);
+}
+
 unittest // a recipe secret NPM_TOKEN=npm-token that names the Secret agent-secrets-acme-shop is read from that Secret, and one that names none from agent-secrets
 {
 	Agent agent;
@@ -3239,13 +3257,14 @@ unittest // a Station template edited into a malformed shape after its run start
 	}
 }
 
-unittest // the init env of a claude, gpt, gemini and opencode run holds one AGENT_CLI_VERSION ref to that vendor's key
+unittest // the init env of a claude, gpt, gemini, opencode and pi run holds one AGENT_CLI_VERSION ref to that vendor's key
 {
 	const keyByModel = [
 		"claude-sonnet-4-6": "claude-cli",
 		"gpt-5-codex": "codex-cli",
 		"gemini-3.1-pro-preview": "gemini-cli",
 		"opencode/anthropic/claude-sonnet-4-6": "opencode-cli",
+		"pi/anthropic/claude-sonnet-4-6": "pi-cli",
 	];
 
 	foreach (model, key; keyByModel)
@@ -3311,4 +3330,28 @@ unittest // an Agent model gemini-3.1-pro-preview over a claude recipe gets the 
 
 	envEntries(initContainerOf(buildJob(agent, station, definition, "img")), envCliVersion)
 		.should.equal([cliVersionRef("gemini-cli")]);
+}
+
+unittest // a pi run offers AGENT_PROVIDER and the Anthropic and Azure Foundry entries as optional agent-secrets refs
+{
+	import std.algorithm : filter, startsWith;
+	import std.array : array;
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	definition.spec.model = "pi/anthropic/claude-sonnet-4-6";
+	definition.spec.resources.secrets = [SecretRef("ANTHROPIC_API_KEY", "anthropic-key")];
+
+	optionalSecretRefs(agentContainer(buildJob(agent, station, definition, "img")))
+		.filter!(ref_ => !ref_.startsWith("ANTHROPIC_API_KEY="))
+		.array
+		.should.equal([
+			"AGENT_PROVIDER=AGENT_PROVIDER",
+			"ANTHROPIC_FOUNDRY_API_KEY=ANTHROPIC_FOUNDRY_API_KEY",
+			"ANTHROPIC_FOUNDRY_BASE_URL=ANTHROPIC_FOUNDRY_BASE_URL",
+			"AZURE_OPENAI_API_KEY=AZURE_OPENAI_API_KEY",
+			"AZURE_OPENAI_API_KEY_HEADER=AZURE_OPENAI_API_KEY_HEADER",
+			"AZURE_OPENAI_BASE_URL=AZURE_OPENAI_BASE_URL",
+		]);
 }

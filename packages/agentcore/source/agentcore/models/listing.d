@@ -61,6 +61,7 @@ HttpRequest pageRequest(Vendor vendor, string apiKey, string cursor) @safe
 			["x-goog-api-key": apiKey]);
 	case Vendor.exec:
 	case Vendor.opencode:
+	case Vendor.pi:
 		enforce(false, format!"no list-models API for vendor %s"(vendor));
 		assert(0);
 	}
@@ -85,6 +86,7 @@ ModelPage parsePage(Vendor vendor, Json page)
 			page["nextPageToken"].opt!string(""));
 	case Vendor.exec:
 	case Vendor.opencode:
+	case Vendor.pi:
 		enforce(false, format!"no list-models API for vendor %s"(vendor));
 		assert(0);
 	}

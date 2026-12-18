@@ -10,7 +10,8 @@ import agentcore.crds.agent_definition_spec : AgentDefinitionSpec;
 import agentcore.crds.enums : PermissionMode, McpTransport;
 import agentcore.crds.mcp_server : McpServer, headerCredentials, stdioLaunch;
 import agentcore.kube.bundle : claudeSettingsPath;
-import agentcore.core.env : defaultModel, foundryProvider;
+import agentcore.core.env : anthropicFoundryApiKeyHeaderKey, anthropicFoundryApiKeyKey, anthropicFoundryBaseUrlKey,
+	defaultModel, foundryProvider;
 
 /// Claude Code CLI adapter: maps the recipe to `claude --print --output-format
 /// stream-json …`. `bypass` permission mode skips the permission prompts; `auto`
@@ -29,13 +30,13 @@ final class ClaudeAgent : Agent, StdinSession, AgentProviderSwitch
 
 	string[] providerSecrets() const @safe
 	{
-		return ["ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY"];
+		return [anthropicFoundryBaseUrlKey, anthropicFoundryApiKeyKey];
 	}
 
 	/// Read by the model catalog's probe only: the Claude CLI itself sends a Foundry key in `x-api-key`.
 	string keyHeaderSecret() const @safe
 	{
-		return "ANTHROPIC_FOUNDRY_API_KEY_HEADER";
+		return anthropicFoundryApiKeyHeaderKey;
 	}
 
 	string vendorKey() const @safe

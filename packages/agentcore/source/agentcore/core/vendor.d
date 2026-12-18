@@ -1,15 +1,17 @@
 module agentcore.core.vendor;
 
 import std.algorithm.searching : startsWith, canFind;
+import std.ascii : asciiLower = toLower;
 import std.uni : toLower;
 
 /// The vendor a model id belongs to — the single classification both the CLI adapter
-/// routing and batch provider routing use, so the two cannot diverge. The literal `exec`
-/// id is the non-LLM command runner (station recipes); an explicit `opencode` /
-/// `opencode/…` id is OpenCode; the GPT / o-series / codex family is Codex; Gemini models
-/// are Gemini; Claude models and the empty or unrecognized case are Claude (the system
-/// default). OpenCode is checked first so an `opencode/openai/gpt-…` id routes to
-/// OpenCode rather than matching the Codex `gpt` rule.
+/// routing and batch provider routing use, so the two cannot diverge. Rules are checked
+/// in this order: the literal `exec` id is the non-LLM command runner (station recipes);
+/// an exact `pi` or a `pi/…` prefix is Pi (so `gpt-pilot` stays Codex, and `pi/opencode/…`
+/// is Pi, not OpenCode); an explicit `opencode` / `opencode/…` id is OpenCode (so
+/// `opencode/openai/gpt-…` is not Codex); Gemini models are Gemini; the GPT / o-series /
+/// codex family is Codex; Claude models and the empty or unrecognized case are Claude
+/// (the system default).
 enum Vendor
 {
 	claude,
@@ -17,6 +19,7 @@ enum Vendor
 	exec,
 	gemini,
 	opencode,
+	pi,
 }
 
 /// ditto
@@ -25,6 +28,8 @@ Vendor vendorOf(string model) @safe pure
 	const m = model.toLower;
 	if (m == "exec")
 		return Vendor.exec;
+	if (m == "pi" || m.startsWith("pi/"))
+		return Vendor.pi;
 	if (m.canFind("opencode"))
 		return Vendor.opencode;
 	if (m.canFind("gemini"))
@@ -35,9 +40,38 @@ Vendor vendorOf(string model) @safe pure
 	return Vendor.claude;
 }
 
+/// The model id a vendor's CLI expects, recovered from the routing id (the inverse of
+/// `vendorOf`): `<vendor>/<model>` yields `<model>`, a bare `<vendor>` yields empty
+/// (use the CLI's default model), and any other id passes through unchanged. `vendor` is
+/// the lower-case vendor name; the id's prefix matches in any case, as in `vendorOf`.
+string routedModel(string model, string vendor) @safe pure
+{
+	alias equalsIgnoringCase = (modelChar, vendorChar) => asciiLower(modelChar) == vendorChar;
+	if (model.length == vendor.length && model.startsWith!equalsIgnoringCase(vendor))
+		return "";
+	const prefix = vendor ~ "/";
+	return model.startsWith!equalsIgnoringCase(prefix) ? model[prefix.length .. $] : model;
+}
+
 version (unittest) import fluent.asserts;
 
-@safe unittest // model ids map to their vendor, opencode winning over gpt and exec matching exactly
+@safe unittest // routedModel strips the pi/ prefix, turns bare pi into empty and leaves claude-sonnet-4-6 unchanged
+{
+	routedModel("pi/anthropic/claude-sonnet-4-6", "pi").should.equal("anthropic/claude-sonnet-4-6");
+	routedModel("pi", "pi").should.equal("");
+	routedModel("claude-sonnet-4-6", "pi").should.equal("claude-sonnet-4-6");
+}
+
+@safe unittest // routedModel strips an upper-case PI/ or OpenCode/ prefix, turns bare PI into empty and keeps GPT-4.1 as written
+{
+	[
+		routedModel("PI/anthropic/claude-sonnet-4-6", "pi"),
+		routedModel("PI", "pi"),
+		routedModel("OpenCode/openai/GPT-4.1", "opencode"),
+	].should.equal(["anthropic/claude-sonnet-4-6", "", "openai/GPT-4.1"]);
+}
+
+@safe unittest // model ids map to their vendor, pi/ prefix winning over every rule, opencode over gpt and exec matching exactly
 {
 	const vendors = [
 		"claude-sonnet-4-6": Vendor.claude,
@@ -54,6 +88,16 @@ version (unittest) import fluent.asserts;
 		"gemini-1.5-pro": Vendor.gemini,
 		"exec": Vendor.exec,
 		"EXEC": Vendor.exec,
+		"pi": Vendor.pi,
+		"PI": Vendor.pi,
+		"pi/anthropic/claude-sonnet-4-6": Vendor.pi,
+		"pi/openai/gpt-5": Vendor.pi,
+		"pi/google/gemini-3.1-pro": Vendor.pi,
+		"pi/opencode/x": Vendor.pi,
+		"gpt-pilot": Vendor.codex,
+		"claude-pi": Vendor.claude,
+		"pipeline": Vendor.claude,
+		"opencode/pi/x": Vendor.opencode,
 	];
 	foreach (model, vendor; vendors)
 		vendorOf(model).should.equal(vendor);

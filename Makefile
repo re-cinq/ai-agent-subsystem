@@ -52,6 +52,11 @@ record-fixtures-openai: ## Re-record the codex CLI and OpenAI batch fixtures (ne
 	./scripts/record-cli-events.sh "" codex
 	./scripts/record-batch-response.sh "" openai
 
+.PHONY: record-fixtures-pi
+record-fixtures-pi: ## Re-record the pi CLI fixtures (needs ANTHROPIC_API_KEY; the error run uses an invalid key)
+	./scripts/record-cli-events.sh "" pi
+	RECORD_ERROR=1 ANTHROPIC_API_KEY=invalid ./scripts/record-cli-events.sh "" pi
+
 .PHONY: itest-batch
 itest-batch: ## Live CLI-vs-batch event parity check (needs ANTHROPIC_API_KEY; VENDOR=gemini needs GEMINI_API_KEY; VENDOR=openai needs OPENAI_API_KEY)
 	./scripts/itest-batch.sh
