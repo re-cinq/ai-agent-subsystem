@@ -117,6 +117,14 @@ await client.createAgent({
 
 A non-2xx response throws an `Error` with the status code and body.
 
+The two checks the client uses are exported too, for code that talks to the API server through the
+same transport:
+
+| Function | Purpose |
+| --- | --- |
+| `enforce(value, message)` | Returns `value` without `null` and `undefined` in its type. Throws an `Error` with `message` when it is falsy, so `0` and `""` throw too. |
+| `enforceHTTPSuccess(response)` | Returns the `body` of a 2xx response. Throws an `Error` with the status code and body for any other status. |
+
 ## License
 
 Apache-2.0

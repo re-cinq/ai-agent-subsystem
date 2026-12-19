@@ -2,6 +2,9 @@
   "name": "home-bogdan-workspace-ai-agent-subsystem-website",
   "type": "module",
   "version": "0.0.1",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "astro dev",
     "start": "astro dev",

@@ -13,6 +13,7 @@ the npm package versions.
 ### Changed
 
 - **An agent that exits 0 after reporting a failure fails the run.** When the CLI's last event says the run failed but the process exits 0, the run now ends `Failed` with exit code 1 instead of `Succeeded`, and starts its `modelFallback`. Pi exits 0 on a failed model call; other CLIs that already exit non-zero are unaffected.
+- **`@re-cinq/agent-contracts` declares Node.js 22 or newer** in `engines`. npm warns on an older Node; the code is unchanged.
 
 ## v0.24.1
 
