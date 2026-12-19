@@ -1,13 +1,15 @@
 module agentcore.tools.mcp_settings;
 
+import std.array : split;
 import std.json : JSONOptions, JSONType, JSONValue, parseJSON;
 
-/// The settings document `existing` with this run's MCP servers under `key` in place of
-/// whatever was there. Every other key survives — a hook bundle's hooks, what the CLI
-/// itself persisted — and only `key` is replaced whole, so a server a continued
-/// conversation restored from a previous run never outlives the secret that run had.
+/// The settings document `existing` with `valueJson` under `key` in place of whatever was
+/// there. `key` is a dotted path: every segment but the last is an object (created, or
+/// replacing a non-object), the last is set whole. Every other key survives — a hook
+/// bundle's hooks, what the CLI itself persisted — so a server a continued conversation
+/// restored from a previous run never outlives the secret that run had.
 /// Anything that is not a JSON object, an absent file included, counts as empty.
-string mergeMcpSettings(string existing, string key, string serversJson) @safe
+string mergeMcpSettings(string existing, string key, string valueJson) @safe
 {
 	JSONValue settings;
 	try
@@ -16,20 +18,33 @@ string mergeMcpSettings(string existing, string key, string serversJson) @safe
 		settings = parseJSON("{}");
 	if (settings.type != JSONType.object)
 		settings = parseJSON("{}");
-	settings[key] = parseJSON(serversJson);
+	settings = withValueAt(settings, key.split('.'), parseJSON(valueJson));
 	return settings.toString(JSONOptions.doNotEscapeSlashes);
 }
 
-/// Rewrite the settings file at `path` with `serversJson` merged in under `key`, creating
+private JSONValue withValueAt(JSONValue node, string[] path, JSONValue value) @safe
+{
+	if (path.length == 1)
+	{
+		node[path[0]] = value;
+		return node;
+	}
+	const existing = path[0] in node;
+	const child = existing !is null && existing.type == JSONType.object ? *existing : parseJSON("{}");
+	node[path[0]] = withValueAt(child, path[1 .. $], value);
+	return node;
+}
+
+/// Rewrite the settings file at `path` with `valueJson` merged in under `key`, creating
 /// the directory and the file when the run is the first under this $HOME.
-void writeMcpSettings(string path, string key, string serversJson) @safe
+void writeMcpSettings(string path, string key, string valueJson) @safe
 {
 	import std.file : exists, mkdirRecurse, readText, write;
 	import std.path : dirName;
 
 	mkdirRecurse(path.dirName);
 	const existing = path.exists ? readText(path) : "";
-	write(path, mergeMcpSettings(existing, key, serversJson));
+	write(path, mergeMcpSettings(existing, key, valueJson));
 }
 
 version (unittest) import fluent.asserts;
@@ -74,4 +89,19 @@ unittest
 	const after = parseJSON(readText(path));
 	after["theme"].str.should.equal("dark");
 	after["mcpServers"].object.length.should.equal(0);
+}
+
+unittest // a dotted key sets maxSessionTurns 40 inside model and keeps model.name and theme
+{
+	const merged = parseJSON(mergeMcpSettings(`{"model":{"name":"x"},"theme":"dark"}`, "model.maxSessionTurns", "40"));
+
+	merged.should.equal(parseJSON(`{"model":{"name":"x","maxSessionTurns":40},"theme":"dark"}`));
+}
+
+unittest // a dotted key on an empty document creates agent.build.steps 40, and replaces a non-object model
+{
+	parseJSON(mergeMcpSettings("", "agent.build.steps", "40"))
+		.should.equal(parseJSON(`{"agent":{"build":{"steps":40}}}`));
+	parseJSON(mergeMcpSettings(`{"model":"x"}`, "model.maxSessionTurns", "40"))
+		.should.equal(parseJSON(`{"model":{"maxSessionTurns":40}}`));
 }

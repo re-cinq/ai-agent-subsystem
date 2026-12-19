@@ -15,6 +15,7 @@ the npm package versions.
 
 - **A failed init step says what it printed.** When a tool step of the init container exits non-zero (a `git clone` exiting 128, a checkout, an install), its `init`/`failed` event now carries the step's last five stderr lines, joined with ` | ` and cut to 500 characters, as its `reason`, with any credentials in a url redacted. Before, the event held only the tool and the exit code, and the error itself stayed in the init container's log, which is gone with the pod. The lines still reach the pod log as before.
 - **An agent that exits 0 after reporting a failure fails the run.** When the CLI's last event says the run failed but the process exits 0, the run now ends `Failed` with exit code 1 instead of `Succeeded`, and starts its `modelFallback`. Pi exits 0 on a failed model call; other CLIs that already exit non-zero are unaffected.
+- **`max_turns` applies to Gemini and OpenCode, and Codex and Pi refuse it.** Until now only Claude runs stopped at the cap. A Gemini run now fails when it passes it, and an OpenCode run uses its last turn to answer without tools. Codex and Pi have no turn limit, so an Agent whose definition sets `max_turns` for one of them, as `model` or `modelFallback`, fails before any Job starts. Before upgrading, remove `max_turns` from such definitions. See [Turn limits](https://re-cinq.github.io/ai-agent-subsystem/reference/crd-agentdefinition/#turn-limits).
 - **`@re-cinq/agent-contracts` declares Node.js 22 or newer** in `engines`. npm warns on an older Node; the code is unchanged.
 
 ### Fixed

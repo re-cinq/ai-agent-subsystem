@@ -2,7 +2,7 @@ module agentcore.vendors.opencode.setup;
 
 import agentcore.crds.mcp_server : McpServer;
 import agentcore.kube.bundle : initializerPath, opencodeMcpSettingsPath;
-import agentcore.vendors.base.setup : AgentSetup, McpSettings;
+import agentcore.vendors.base.setup : AgentSetup, McpSettings, TurnLimitSettings;
 import agentcore.vendors.cliversion : latestCliVersion;
 import agentcore.vendors.opencode.mcp : opencodeMcpJson;
 
@@ -12,7 +12,7 @@ import agentcore.vendors.opencode.mcp : opencodeMcpJson;
 /// `~/.opencode/bin`; `pipefail` plus `curl -f` fail the step on a bad download
 /// rather than piping an error page into the shell. Guarded by `command -v` so a
 /// pre-baked CLI or an init-container retry is a no-op.
-final class OpenCodeSetup : AgentSetup, McpSettings
+final class OpenCodeSetup : AgentSetup, McpSettings, TurnLimitSettings
 {
 	private string cliVersion;
 
@@ -28,6 +28,16 @@ final class OpenCodeSetup : AgentSetup, McpSettings
 	override string[][] mcpSteps(in McpServer[] servers) const @safe
 	{
 		return [[initializerPath, "mcp-settings", opencodeMcpSettingsPath, "mcp", opencodeMcpJson(servers)]];
+	}
+
+	/// `build` is the agent `opencode run` uses, and on its last step it answers without tools.
+	override string[][] turnLimitSteps(int maxTurns) const @safe
+	{
+		import std.conv : to;
+
+		if (maxTurns <= 0)
+			return [];
+		return [[initializerPath, "mcp-settings", opencodeMcpSettingsPath, "agent.build.steps", maxTurns.to!string]];
 	}
 
 	override string name() const @safe

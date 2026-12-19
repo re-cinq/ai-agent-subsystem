@@ -19,7 +19,7 @@ The recipe. It has a `spec` and no `status`.
 | `allowed_tools` | []string |  | Permission rules, e.g. `Bash(npm run test:*)`. |
 | `disallowed_tools` | []string |  | Scoped denials, e.g. `Bash(rm *)`. |
 | `permission_mode` | enum | `auto` | `auto` enforces allow/deny lists; `bypass` grants all. |
-| `max_turns` | int |  | Agentic turn cap; omit for uncapped. |
+| `max_turns` | int |  | Agentic turn cap; omit for uncapped. Not for Codex or Pi: see [Turn limits](#turn-limits). |
 | `execution` | enum | `interactive` | `interactive` runs the CLI in a Job pod. `batch` sends the prompt to the vendor's batch API from the controller; see [batch runs](../tasks/batch-runs.md). `realtime` keeps the CLI running in its Job pod and feeds it prompts over HTTP until it idles out or is closed; see [realtime sessions](../tasks/realtime-sessions.md). |
 | `batch` | object |  | Batch settings, read only when `execution: batch`; see below. |
 | `realtime` | object |  | Realtime settings, read only when `execution: realtime`; see below. |
@@ -40,6 +40,22 @@ The recipe. It has a `spec` and no `status`.
 | `skills_source` | string | Base URL of the skill/settings registry. The init also fetches `<source>/settings.json` (Claude's flat session settings) and `<source>/hooks/<vendor>.tar.gz` — the hook bundle for the vendor the `model` routes to, in that vendor's native format, extracted relative to `$HOME`. Empty means no fetch — the cloned repo's own `.claude/skills` is still staged and copied. |
 | `skills_source_authorization_secret` | string | An `agent-secrets` key whose value the init sends as the `Authorization` header of each `<source>/<name>.tar.gz` download, for a registry that serves each caller its own version of a skill. Only the init container gets it (as `AGENT_SKILLS_AUTHORIZATION`); the agent container does not. Empty means the downloads carry no credential. The settings and hook bundle fetches never send it. |
 | `conversation` | object | `{source, id?, pin?, headers_secret?}` — a previous run this one continues. The init restores its state before the agent starts; the supervisor saves this run's own state as `pin`. `id` is opaque to the subsystem. |
+
+### Turn limits
+
+`max_turns` reaches each CLI through its own setting:
+
+| CLI | How the cap is applied | At the cap |
+| --- | --- | --- |
+| Claude | `--max-turns` | the run fails |
+| Gemini | `model.maxSessionTurns` in `/agent/.gemini/settings.json` | the run fails |
+| OpenCode | `agent.build.steps` in `/agent/.config/opencode/opencode.json` | the last turn answers without tools, and the run can still succeed |
+| Codex, Pi | not possible, the CLI has no turn limit | the Agent fails before any Job starts |
+| `exec` | ignored, a command has no turns | |
+
+For Codex and Pi the Agent's `failureReason` is `codex has no turn limit, so max_turns cannot be
+applied` (or `pi has ...`). The same check runs for a `modelFallback`, prefixed `modelFallback: `.
+Leave `max_turns` out of such a definition and bound the run with the Station's `deadlineMinutes`.
 
 ### Pi models
 

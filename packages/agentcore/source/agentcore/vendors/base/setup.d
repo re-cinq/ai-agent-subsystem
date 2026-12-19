@@ -72,3 +72,12 @@ interface McpSettings
 	/// none, if a server left behind by a previous run would otherwise be read.
 	string[][] mcpSteps(in McpServer[] servers) const @safe;
 }
+
+/// An `AgentSetup` whose CLI has no flag for the recipe's `max_turns`, so the init has to
+/// write the cap into its settings before the agent starts. Optional: a vendor whose
+/// adapter passes the cap on its command line does not implement it.
+interface TurnLimitSettings
+{
+	/// The argv steps that cap this vendor's CLI at `maxTurns` turns (0 means no cap).
+	string[][] turnLimitSteps(int maxTurns) const @safe;
+}

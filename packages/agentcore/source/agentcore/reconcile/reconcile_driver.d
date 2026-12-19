@@ -22,7 +22,7 @@ import agentcore.delivery.plan : deliveryViolation;
 import std.algorithm.searching : startsWith;
 import std.array : join;
 import agentcore.core.prompt : renderPrompt;
-import agentcore.core.vendor : vendorOf;
+import agentcore.core.vendor : Vendor, vendorOf;
 import agentcore.crds.enums : BatchTimeoutAction, Execution;
 import agentcore.crds.secret_ref : SecretRef, defaultSecretName, secretNameOf, secretsViolation;
 import agentcore.kube.jobspec : agentSecretName;
@@ -553,8 +553,8 @@ private enum batchDisabledReason = "batch execution is disabled on this controll
 /// Why the Agent cannot run its resolved recipe, or "": the recipe's own batch or realtime
 /// violation, else a `resumeSession` the recipe cannot honour, else a realtime recipe on a
 /// controller without a signing key, else a pi model or modelFallback without its provider
-/// key, else a Station template the run pod cannot be built
-/// from, else, for a non-batch recipe, its invalid `resources.mcp_servers` for the model
+/// key, else a `max_turns` on a model or modelFallback whose vendor has no turn limit, else
+/// a Station template the run pod cannot be built from, else, for a non-batch recipe, its invalid `resources.mcp_servers` for the model
 /// or its `modelFallback`, else a batch recipe on a controller without batch providers
 /// (`BATCH_ENABLED` unset), else per-run input files, which a batch request has no
 /// workspace to download into.
@@ -571,6 +571,7 @@ private string runViolation(const Agent agent, const AgentDefinitionSpec recipe,
 		deliveryViolation(agent, recipe),
 		buildsPod ? secretsViolation(recipe.resources.secrets) : "",
 		buildsPod ? credentialViolation(recipe) : "",
+		buildsPod ? turnLimitViolation(recipe) : "",
 		recipe.execution == Execution.realtime && !realtimeEnabled ? realtimeDisabledReason : "",
 		buildsPod ? templateViolation(stationTemplate, recipe) : "",
 	].find!(violation => violation.length > 0);
@@ -590,6 +591,18 @@ private string runViolation(const Agent agent, const AgentDefinitionSpec recipe,
 private string credentialViolation(const AgentDefinitionSpec recipe)
 {
 	return modelOrFallbackViolation(recipe, model => piCredentialViolation(model, recipe.resources));
+}
+
+/// Why `max_turns` cannot be applied to the recipe's model, else to its `modelFallback` model
+/// (prefixed `modelFallback: `), or "". Only codex and pi lack a turn limit; exec stays allowed
+/// because its recipes commonly set `max_turns: 1` and have no turns.
+private string turnLimitViolation(const AgentDefinitionSpec recipe)
+{
+	return modelOrFallbackViolation(recipe, delegate string(string model) {
+		const vendor = vendorOf(model);
+		return recipe.maxTurns > 0 && (vendor == Vendor.codex || vendor == Vendor.pi)
+			? vendor.to!string ~ " has no turn limit, so max_turns cannot be applied" : "";
+	});
 }
 
 /// Why the recipe's model cannot run its `resources.mcp_servers`, else why its `modelFallback`
@@ -1221,6 +1234,49 @@ unittest // a pi model or pi modelFallback without its provider key fails Pendin
 		"0",
 		"Failed",
 		"modelFallback: pi model pi/openrouter/qwen/qwen3-coder needs a resources.secrets entry named OPENROUTER_API_KEY",
+	]);
+}
+
+unittest // max_turns 40 fails codex and pi models and fallbacks with no Job, and runs on claude, gemini, opencode and exec
+{
+	import agentcore.crds.secret_ref : SecretRef;
+
+	string[] outcome(string model, string modelFallback)
+	{
+		auto client = new FakeKubeClient;
+		client.station.metadata.name = "stn";
+		client.station.spec.agentDefRef = "def";
+		client.definition.spec.model = model;
+		client.definition.spec.modelFallback = modelFallback;
+		client.definition.spec.maxTurns = 40;
+		client.definition.spec.resources.secrets = [SecretRef("ANTHROPIC_API_KEY", "anthropic-key")];
+		if (model == "exec")
+			client.definition.spec.toolConfig = parseJsonString(`{"command":["station-runner","validate"]}`);
+
+		reconcileAgent(client, "ai-agents", pendingAgent("run-mt", "stn"), "img", "2026-06-22T12:00:00Z", null);
+
+		return [
+			client.createdJobs.length.to!string,
+			client.statusPatches[0]["status"]["phase"].get!string,
+			client.statusPatches[0]["status"].type == Json.Type.object && "failureReason" in client.statusPatches[0]["status"]
+				? client.statusPatches[0]["status"]["failureReason"].get!string : "",
+		];
+	}
+
+	(outcome("gpt-5-codex", "")
+		~ outcome("pi/anthropic/claude-sonnet-4-6", "")
+		~ outcome("claude-sonnet-4-6", "gpt-5-codex")
+		~ outcome("claude-sonnet-4-6", "")
+		~ outcome("gemini-3.1-pro-preview", "")
+		~ outcome("opencode/anthropic/claude-sonnet-4-6", "")
+		~ outcome("exec", "")).should.equal([
+		"0", "Failed", "codex has no turn limit, so max_turns cannot be applied",
+		"0", "Failed", "pi has no turn limit, so max_turns cannot be applied",
+		"0", "Failed", "modelFallback: codex has no turn limit, so max_turns cannot be applied",
+		"1", "Running", "",
+		"1", "Running", "",
+		"1", "Running", "",
+		"1", "Running", "",
 	]);
 }
 

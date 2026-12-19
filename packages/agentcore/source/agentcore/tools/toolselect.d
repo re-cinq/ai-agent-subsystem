@@ -7,6 +7,7 @@ import agentcore.tools.conversation_tool : ConversationTool;
 import agentcore.tools.files_tool : FilesTool;
 import agentcore.tools.hooks_tool : HooksTool;
 import agentcore.tools.mcp_tool : McpTool;
+import agentcore.tools.turn_limit_tool : TurnLimitTool;
 import agentcore.tools.provider_tool : ProviderTool;
 import agentcore.tools.skills_tool : SkillsTool;
 import agentcore.tools.supervisor_tool : SupervisorTool;
@@ -42,6 +43,8 @@ Tool[] allTools(in InitContext ctx) @safe
 	// Last, the recipe's MCP servers for a vendor that reads them from a settings file:
 	// written to a file of the subsystem's own, after everything else under $HOME.
 	tools ~= new McpTool(setup);
+	// Right after, for the same reason: a restored conversation can bring back a cap.
+	tools ~= new TurnLimitTool(setup);
 	// Last of all, the model provider in the vendor's config.toml: the hooks bundle
 	// is unpacked by then, and it may bring a config.toml of its own.
 	tools ~= new ProviderTool(setup);
@@ -55,7 +58,7 @@ version (unittest) import fluent.asserts;
 	InitContext ctx;
 	ctx.model = "claude-sonnet-4-6";
 	auto tools = allTools(ctx);
-	tools.length.should.equal(9);
+	tools.length.should.equal(10);
 	tools[0].name.should.equal("supervisor");
 	tools[1].name.should.equal("git");
 	tools[2].name.should.equal("files");
@@ -64,8 +67,9 @@ version (unittest) import fluent.asserts;
 	tools[5].name.should.equal("hooks");
 	tools[6].name.should.equal("conversation");
 	tools[7].name.should.equal("mcp");
+	tools[8].name.should.equal("turn-limit");
 	// Last: the model provider the agent CLI reads when it starts.
-	tools[8].name.should.equal("provider");
+	tools[9].name.should.equal("provider");
 
 	// The hook bundle is keyed to the same vendor the CLI install routes to.
 	import std.algorithm.searching : canFind;

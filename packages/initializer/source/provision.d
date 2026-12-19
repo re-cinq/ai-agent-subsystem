@@ -19,7 +19,7 @@ private extern (C) int lchown(scope const char* path, uid_t owner, gid_t group) 
 import agentcore.crds.enums : SinkType;
 import agentcore.core.env : defaultWorkspace, envCliVersion, envConversationAuth,
 	envConversationAuthValue, envConversationId,
-	envConversationSource, envDelivery, envFiles, envGitCredentialUrl, envMcpServers, envModel,
+	envConversationSource, envDelivery, envFiles, envGitCredentialUrl, envMaxTurns, envMcpServers, envModel,
 	envRepos, envSkills, envSkillsAuthorization, envSkillsSource, envWorkspace;
 import agentcore.vendors.cliversion : cliVersionViolation;
 import agentcore.vendors.select : agentForModel, agentSetupForModel;
@@ -75,6 +75,7 @@ InitContext contextFromEnv()
 	foreach (file; ctx.files)
 		ctx.fileHeaders ~= file.headersSecret.length ? environment.get(file.headersSecret, "") : "";
 	ctx.mcpServers = parseMcpServers(environment.get(envMcpServers, ""));
+	ctx.maxTurns = environment.get(envMaxTurns, "0").to!int;
 	return ctx;
 }
 
@@ -140,6 +141,16 @@ unittest
 	contextFromEnv().mcpServers.should.equal([
 		McpServer("tools", McpTransport.http, "", null, "https://tools-mcp/mcp", "tools-mcp-auth"),
 	]);
+}
+
+unittest // AGENT_MAX_TURNS 40 in the env reaches the context as maxTurns 40, and 0 when unset
+{
+	contextFromEnv().maxTurns.should.equal(0);
+	environment["AGENT_MAX_TURNS"] = "40";
+	scope (exit)
+		environment.remove("AGENT_MAX_TURNS");
+
+	contextFromEnv().maxTurns.should.equal(40);
 }
 
 unittest // AGENT_CLI_VERSION 0.142.5 in the env reaches the context as cliVersion

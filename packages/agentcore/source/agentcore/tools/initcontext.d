@@ -56,4 +56,6 @@ struct InitContext
 	/// The recipe's `mcp_servers` (`AGENT_MCP_SERVERS`), for a vendor whose CLI reads
 	/// them from a settings file the init has to write. Carries secret NAMES only.
 	McpServer[] mcpServers;
+	/// The recipe's `max_turns` (`AGENT_MAX_TURNS`); 0 means no cap.
+	int maxTurns;
 }
