@@ -35,7 +35,7 @@ struct LifecycleEvent
 	Phase phase;
 	Status status;
 	string tool; /// optional: the tool or package-manager name involved
-	string reason; /// optional: a short failure slug ("home", "spawn", …)
+	string reason; /// optional: a short failure slug ("home", "spawn", …), or a failed init step's last stderr lines
 	Nullable!int exitCode; /// optional: a process exit code
 	string version_; /// optional: the version of the agent CLI an `installed` event reports
 	string origin; /// optional: where that CLI came from ("present", "baked", "downloaded")

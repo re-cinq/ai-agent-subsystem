@@ -4,7 +4,7 @@ import std.algorithm.iteration : filter, joiner, map;
 import std.algorithm.searching : canFind;
 import std.array : array, join;
 import std.conv : to;
-import std.process : Config, environment, execute, spawnProcess, wait;
+import std.process : Config, environment, execute, pipe, spawnProcess, wait;
 import std.string : toStringz, indexOf;
 
 import core.sys.posix.sys.types : gid_t, uid_t;
@@ -223,7 +223,7 @@ int provision(InitContext ctx)
 			return fail(sinks, source,
 				"[init] " ~ tool.name ~ " step failed (exit " ~ outcome.code.to!string ~ "): "
 					~ redactUrlCredentials(outcome.step),
-				failedStep(tool.name, outcome.code), outcome.code);
+				failedStep(tool.name, outcome), outcome.code);
 		if (report !is null)
 			notify(sinks, source,
 				installedEvent(tool.name, cliVersion(report.versionCommand), origin).toJson);
@@ -283,6 +283,13 @@ version (unittest)
 
 	private final class BrokenTool : Tool
 	{
+		private string script;
+
+		this(string script = "exit 7") @safe
+		{
+			this.script = script;
+		}
+
 		override string name() const @safe
 		{
 			return "broken";
@@ -295,7 +302,7 @@ version (unittest)
 
 		override string[][] steps(in InitContext) const @safe
 		{
-			return [["sh", "-c", "exit 7"]];
+			return [["sh", "-c", script]];
 		}
 	}
 }
@@ -318,6 +325,24 @@ unittest
 
 	outcome.code.should.equal(0);
 	naps.should.equal([5000]);
+}
+
+unittest // a step that prints "fatal: repository not found" on stderr and exits 128 fails with that line as its error
+{
+	const outcome = runToolSteps(new BrokenTool(
+		"echo 'Cloning into /ws/app...' >&2; echo 'fatal: repository not found' >&2; exit 128"),
+		InitContext.init, (int) {});
+
+	outcome.should.equal(ToolOutcome(128,
+		"sh -c echo 'Cloning into /ws/app...' >&2; echo 'fatal: repository not found' >&2; exit 128",
+		"Cloning into /ws/app... | fatal: repository not found"));
+}
+
+unittest // the failed git event reports exit code 128 with git's error as its reason
+{
+	const ev = failedStep("git", ToolOutcome(128, "git clone", "fatal: repository not found"));
+
+	[ev.exitCode.to!string, ev.reason].should.equal(["128", "fatal: repository not found"]);
 }
 
 unittest
@@ -349,11 +374,13 @@ private bool chownTree(string root)
 }
 
 /// What running one tool's steps came to: 0 with an empty step on success, or the
-/// first failing step (joined for the log) with its exit code.
+/// first failing step (joined for the log) with its exit code and the last lines it
+/// wrote to stderr, redacted.
 private struct ToolOutcome
 {
 	int code;
 	string step;
+	string error;
 }
 
 /// Run `tool`'s steps in order, stopping at the first failure. A `Retryable` tool's
@@ -379,11 +406,11 @@ private ToolOutcome runStepsOnce(const Tool tool, in InitContext ctx)
 {
 	foreach (step; tool.steps(ctx))
 	{
-		const code = runStep(step, stepEnv(ctx));
-		if (code != 0)
-			return ToolOutcome(code, step.join(" "));
+		const result = runStep(step, stepEnv(ctx));
+		if (result.code != 0)
+			return ToolOutcome(result.code, step.join(" "), result.error);
 	}
-	return ToolOutcome(0, "");
+	return ToolOutcome(0, "", "");
 }
 
 /// One run and no sleeping for a tool that never declared itself Retryable.
@@ -431,7 +458,7 @@ private int ensurePrerequisites(Tool[] active, const OutputSink[] sinks, in Even
 	auto pkgs = missing.map!packagesFor.joiner.array;
 	foreach (step; packageManagerByName(pmName).installSteps(pkgs))
 	{
-		const code = runStep(step);
+		const code = runStep(step).code;
 		if (code != 0)
 			return fail(sinks, source,
 				"[init] prerequisite install failed (exit " ~ code.to!string ~ "): "
@@ -489,33 +516,91 @@ private string[string] stepEnv(in InitContext ctx)
 	return env;
 }
 
-/// Run one argv step with inherited stdio. Returns its exit code, or 2 when the
-/// executable isn't on `PATH` (a clean failure instead of a deep exception).
-private int runStep(string[] step, string[string] extraEnv = null)
+/// A step's exit code and, when it failed, why: the last lines it wrote to stderr.
+private struct StepResult
 {
+	int code;
+	string error;
+}
+
+/// Run one argv step with inherited stdout. Its stderr still reaches the pod log line
+/// by line, and its last lines are kept, so a failure can say what the step said (a
+/// `git clone` exiting 128 reported nothing else). 2 when the executable isn't on
+/// `PATH` (a clean failure instead of a deep exception).
+private StepResult runStep(string[] step, string[string] extraEnv = null)
+{
+	import std.stdio : stderr, stdin, stdout;
+
 	if (findExecutable(step[0]).length == 0)
 	{
 		logError("[init] not found on PATH: " ~ step[0]);
-		return 2;
+		return StepResult(2, "not found on PATH: " ~ step[0]);
 	}
 	try
 	{
-		if (extraEnv is null || extraEnv.length == 0)
-			return wait(spawnProcess(step));
-
 		// The step's own environment, plus the values only this process could read.
 		auto env = environment.toAA;
-
 		foreach (k, v; extraEnv)
 			env[k] = v;
 
-		return wait(spawnProcess(step, env));
+		auto errors = pipe();
+		auto pid = spawnProcess(step, stdin, stdout, errors.writeEnd, env);
+		string[] said;
+		foreach (line; errors.readEnd.byLineCopy)
+		{
+			stderr.writeln(line);
+			said ~= line;
+		}
+		const code = wait(pid);
+		return StepResult(code, code == 0 ? "" : lastWords(said));
 	}
 	catch (Exception e)
 	{
 		logError("[init] failed to run " ~ step[0] ~ ": " ~ e.msg);
-		return 1;
+		return StepResult(1, "failed to run " ~ step[0] ~ ": " ~ e.msg);
 	}
+}
+
+/// The last five non-empty lines a step wrote to stderr, joined with ` | `, at most
+/// 500 characters (the end kept), credentials in a url redacted. A progress line
+/// redrawn with `\r` counts as its last state.
+string lastWords(const string[] lines) @safe pure
+{
+	import std.algorithm.iteration : map;
+	import std.string : lastIndexOf, strip;
+
+	enum keep = 5;
+	enum limit = 500;
+	string[] spoken;
+	foreach (line; lines)
+	{
+		const cut = line.lastIndexOf('\r');
+		const text = (cut < 0 ? line : line[cut + 1 .. $]).strip;
+		if (text.length)
+			spoken ~= text;
+	}
+	const said = redactUrlCredentials(spoken[spoken.length > keep ? $ - keep : 0 .. $].join(" | "));
+	return said.length > limit ? said[$ - limit .. $] : said;
+}
+
+@safe unittest // the last five of seven stderr lines, a \r-redrawn progress line read as its end, blanks skipped
+{
+	lastWords(["one", "two", "three", "four", "", "Receiving objects:  10%\rReceiving objects: 100%",
+		"fatal: early EOF", "fatal: fetch-pack: invalid index-pack output"])
+		.should.equal("three | four | Receiving objects: 100% | fatal: early EOF | fatal: fetch-pack: invalid index-pack output");
+}
+
+@safe unittest // a 600-character stderr line keeps its last 500 characters
+{
+	import std.array : replicate;
+
+	lastWords(["a".replicate(100) ~ "b".replicate(500)]).should.equal("b".replicate(500));
+}
+
+@safe unittest // a token in a url git printed on stderr is redacted
+{
+	lastWords(["fatal: unable to access 'https://x-access-token:ghs_1@github.com/o/r/'"])
+		.should.equal("fatal: unable to access 'https://<redacted>@github.com/o/r/'");
 }
 
 /// Report a failure: log it, emit `ev` (a `failed` lifecycle event), return `code`.
@@ -586,11 +671,12 @@ private LifecycleEvent failedReason(string reason)
 	return ev;
 }
 
-/// A `failed` init event for a tool step that exited non-zero.
-private LifecycleEvent failedStep(string tool, int exitCode)
+/// A `failed` init event for a tool step that exited non-zero, its stderr as the reason.
+private LifecycleEvent failedStep(string tool, in ToolOutcome outcome)
 {
 	LifecycleEvent ev = {phase: Phase.init_, status: Status.failed, tool: tool};
-	ev.exitCode = exitCode;
+	ev.exitCode = outcome.code;
+	ev.reason = outcome.error;
 	return ev;
 }
 
