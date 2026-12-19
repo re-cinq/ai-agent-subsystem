@@ -250,3 +250,8 @@ When the leader's pod is deleted it stops renewing; a standby sees the `renewTim
 takes over within the lease duration. The brief overlap a partition could cause is harmless anyway:
 Job creation is keyed on the Agent name and idempotent (an existing Job is a `409`, not a duplicate),
 so two reconcilers never produce two Jobs for one Agent.
+
+The install keeps the pair useful through cluster maintenance. A `PodDisruptionBudget` named
+`agent-controller` (`minAvailable: 1`) lets a node drain evict one replica at a time, and a topology
+spread constraint asks the scheduler for a node each. The spread is a preference, so a single-node
+cluster still runs both.

@@ -86,6 +86,7 @@ check "repo present after re-run" "$([ -f "$ws/app/README.md" ] && echo 0 || ech
 run "$work/ws-bad" "$sink" "[{\"name\":\"nope\",\"url\":\"file://$work/does-not-exist\"}]"
 check "bad repo exits non-zero" "$([ "$rc" -ne 0 ] && echo 0 || echo 1)"
 check "failed event on the file sink" "$(grep -q '"status":"failed"' "$sink" && echo 0 || echo 1)"
+check "failed event carries git's own error" "$(grep -q '"reason":"[^"]*does not appear to be a git repository' "$sink" && echo 0 || echo 1)"
 
 # 4. Argv injection defense (issue #99). An operator-authored recipe whose `ref`
 # or `url` begins with `-` must reach git as data, never as a flag. The init runs

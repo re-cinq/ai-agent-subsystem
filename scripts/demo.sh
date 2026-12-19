@@ -40,12 +40,13 @@ k -n ai-agents create secret generic agent-secrets \
 	--from-literal=ANTHROPIC_API_KEY="$api_key" --dry-run=client -o yaml | k apply -f -
 
 # Point every recipe in <file> at the mock model and every runtime at the mock image.
+# The mock runs as codex, which refuses `max_turns`, so that goes too.
 # The agent container is the first one in each example Station.
 use_mock() { # use_mock <file>
 	local resource
 	for resource in $(k get -f "$1" -o name); do
 		case "$resource" in
-			agentdefinition*) k -n ai-agents patch "$resource" --type=merge -p '{"spec":{"model":"gpt-mock"}}' ;;
+			agentdefinition*) k -n ai-agents patch "$resource" --type=merge -p '{"spec":{"model":"gpt-mock","max_turns":null}}' ;;
 			station*) k -n ai-agents patch "$resource" --type=json -p "[
 				{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/image\",\"value\":\"${itest_image}\"},
 				{\"op\":\"add\",\"path\":\"/spec/template/spec/containers/0/imagePullPolicy\",\"value\":\"IfNotPresent\"}]" ;;

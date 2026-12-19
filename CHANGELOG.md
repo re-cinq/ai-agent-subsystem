@@ -9,11 +9,18 @@ the npm package versions.
 ### Added
 
 - **Runs on the Pi coding agent.** A definition whose `model` is `pi` or `pi/<provider>/<model>` (for example `pi/anthropic/claude-sonnet-4-6`) runs [Pi](https://pi.dev) 1.10.0, installed from its checksum-verified GitHub release. Pi runs resume and pin conversations, follow the recipe's tool lists, read MCP servers (http and stdio, not sse), report their session id, and follow the Microsoft Foundry switch for `pi/anthropic/...` and `pi/openai/...` models, with `pi/azure/<deployment>` reaching Azure OpenAI directly. A Pi definition must map its provider's key in `resources.secrets`; one that does not fails before any Job starts. Set the version with `cli.pi` or the `pi-cli` key. See [AgentDefinition: Pi models](https://re-cinq.github.io/ai-agent-subsystem/reference/crd-agentdefinition/#pi-models).
+- **The controller survives a node drain.** The install now has a `PodDisruptionBudget` for the controller (`minAvailable: 1`), so a drain or cluster upgrade evicts one replica at a time, and a topology spread constraint that prefers a node for each replica.
 
 ### Changed
 
+- **A failed init step says what it printed.** When a tool step of the init container exits non-zero (a `git clone` exiting 128, a checkout, an install), its `init`/`failed` event now carries the step's last five stderr lines, joined with ` | ` and cut to 500 characters, as its `reason`, with any credentials in a url redacted. Before, the event held only the tool and the exit code, and the error itself stayed in the init container's log, which is gone with the pod. The lines still reach the pod log as before.
 - **An agent that exits 0 after reporting a failure fails the run.** When the CLI's last event says the run failed but the process exits 0, the run now ends `Failed` with exit code 1 instead of `Succeeded`, and starts its `modelFallback`. Pi exits 0 on a failed model call; other CLIs that already exit non-zero are unaffected.
 - **`max_turns` applies to Gemini and OpenCode, and Codex and Pi refuse it.** Until now only Claude runs stopped at the cap. A Gemini run now fails when it passes it, and an OpenCode run uses its last turn to answer without tools. Codex and Pi have no turn limit, so an Agent whose definition sets `max_turns` for one of them, as `model` or `modelFallback`, fails before any Job starts. Before upgrading, remove `max_turns` from such definitions. See [Turn limits](https://re-cinq.github.io/ai-agent-subsystem/reference/crd-agentdefinition/#turn-limits).
+- **`@re-cinq/agent-contracts` declares Node.js 22 or newer** in `engines`. npm warns on an older Node; the code is unchanged.
+
+### Fixed
+
+- **An idle watch of Agents stays open.** The controller's watch ran on a connection with the 30 s read timeout of ordinary requests, so it broke about once a minute (`inform: Peeking TLS stream: ...`) and runs were picked up by the 15 s poll for about half of the time. The watch now has its own connection, and lasts until the API server closes it after 5 minutes.
 
 ## v0.24.1
 
