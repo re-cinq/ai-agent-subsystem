@@ -4,13 +4,13 @@
 # Everything lands in the chart's own `ai-agents` namespace; the floor
 # (re-cinq/floor) creates its Agents there.
 #
-# Both images come from the v0.24.1 release install.yaml.
+# Both images come from the v0.25.0 release install.yaml.
 controller:
   image:
     repository: ghcr.io/re-cinq/ai-agent-controller
-    digest: sha256:65abc17fccf1acd10cb03f06cc271b069cbd7d504e6ea5531522ecd6bace5055
+    digest: sha256:df25458c1af970346fe2a36ebe1496f23f1643f6c99ddd2e806d9dc61e7c9c49
   podMonitor: { enabled: true }
-agentImage: ghcr.io/re-cinq/ai-agent@sha256:a4df1a7d043edb3f264482384bacc5412f44573350cee76603bcce35aaf3139f
+agentImage: ghcr.io/re-cinq/ai-agent@sha256:91176e0f802c7681f013374b5079dab38479ef9e1ae48e6c450d47478749cc84
 # The ModelCatalog `default`: the models the keys AgentDefinitions map can run, which the
 # floor's cluster agent reports and checks a visit's model against.
 modelCatalog:
