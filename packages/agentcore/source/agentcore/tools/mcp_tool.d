@@ -113,6 +113,19 @@ unittest // an OpenCode run merges its servers into the `mcp` key; Codex takes t
 	stepsFor(withServers("gpt-5-codex")).length.should.equal(0);
 }
 
+unittest // a pi run merges its servers into `mcpServers` of ~/.pi/agent/mcp.json, and writes `{}` without servers
+{
+	import agentcore.kube.bundle : piMcpSettingsPath;
+	import std.conv : to;
+
+	const steps = stepsFor(withServers("pi/anthropic/claude-sonnet-4-6"));
+	InitContext none;
+	none.model = "pi/anthropic/claude-sonnet-4-6";
+	const noneSteps = stepsFor(none);
+	[steps.length.to!string, steps[0][2], steps[0][3], noneSteps.length.to!string, noneSteps[0][$ - 1]]
+		.should.equal(["1", piMcpSettingsPath, "mcpServers", "1", "{}"]);
+}
+
 @safe unittest
 {
 	// The step re-enters the init binary baked into the agent image, by absolute path:

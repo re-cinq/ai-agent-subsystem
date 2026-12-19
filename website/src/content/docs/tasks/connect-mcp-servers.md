@@ -66,9 +66,10 @@ folded to `_` (`tools-mcp-auth` becomes `TOOLS_MCP_AUTH`).
 | gemini-cli | yes | yes | yes | `mcpServers` in `/agent/.gemini/settings.json`, written by the init container |
 | Codex | yes | no | yes | `-c mcp_servers.<name>.…` overrides on the command line |
 | OpenCode | yes | yes | yes | `mcp` in `/agent/.config/opencode/opencode.json`, written by the init container |
+| Pi | yes | no | yes | `mcpServers` in `/agent/.pi/agent/mcp.json`, written by the init container; each server is exposed to the model directly (`"exposure":"direct"`) |
 | `exec` | no | no | no | not an LLM CLI |
 
-For gemini-cli and OpenCode the init container replaces the whole key on every run, and writes it
+For gemini-cli, OpenCode and Pi the init container replaces the whole key on every run, and writes it
 empty when the definition declares no servers, so a server from an earlier run never outlives its
 secret.
 

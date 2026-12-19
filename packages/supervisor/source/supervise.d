@@ -473,18 +473,18 @@ private int awaitOutcome(Duration grace, Duration deadline, AgentProcess agent)
 	// The process exited on its own (the normal path, and the mock/Codex path):
 	// its real exit code is authoritative.
 	if (agent.processExited)
-		return reportedExitCode(true, agent.processCode, agent.runOk);
+		return reportedExitCode(true, agent.processCode, agent.runOk, agent.terminalSeen);
 
 	// The agent signalled it is done but the process is still up. Give it the grace
 	// window to exit cleanly first — if it does, that exit code is still its own.
 	if (waitFlag(agent.processExited, grace))
-		return reportedExitCode(true, agent.processCode, agent.runOk);
+		return reportedExitCode(true, agent.processCode, agent.runOk, agent.terminalSeen);
 
 	// It is lingering. Force it down so the pod can terminate. Any exit code now
 	// reflects the signal we sent, not the agent's work, so the terminal event's
 	// success/failure is authoritative.
 	forceDown(grace, agent.processExited);
-	return reportedExitCode(false, agent.processCode, agent.runOk);
+	return reportedExitCode(false, agent.processCode, agent.runOk, agent.terminalSeen);
 }
 
 /// Escalate SIGTERM -> SIGKILL until the agent is gone, allowing `grace` at each step.
@@ -511,13 +511,18 @@ private bool waitOutcome(Duration limit, ref bool processExited, ref bool termin
 }
 
 /// The exit code to report. A process that exited on its own (or within its grace
-/// window) carries its own code. A process we had to SIGTERM/SIGKILL exits with the
+/// window) carries its own code, which is authoritative — except that an exit 0 after a
+/// terminal event saying the run failed reports 1, for CLIs that exit 0 on a failed model
+/// call (Pi's `--mode json`). A process we had to SIGTERM/SIGKILL exits with the
 /// signal's code, which says nothing about the work — so the agent's own terminal-event
 /// verdict (`runOk`) is authoritative there instead.
-int reportedExitCode(bool exitedOnOwn, int processCode, bool runOk) @safe pure nothrow
+int reportedExitCode(bool exitedOnOwn, int processCode, bool runOk, bool terminalSeen) @safe pure nothrow
 {
 	if (!exitedOnOwn)
 		return runOk ? 0 : 1;
+
+	if (processCode == 0 && terminalSeen && !runOk)
+		return 1;
 
 	return readsAsSignal(processCode) ? 1 : processCode;
 }
@@ -624,12 +629,22 @@ version (unittest) import fluent.asserts;
 @safe unittest
 {
 	// A process that exits on its own reports its real code, success or failure.
-	reportedExitCode(true, 0, false).should.equal(0);
-	reportedExitCode(true, 42, false).should.equal(42);
+	reportedExitCode(true, 0, false, false).should.equal(0);
+	reportedExitCode(true, 42, false, false).should.equal(42);
 	// A process we had to kill: the signal's code is meaningless, so the terminal
 	// event's verdict wins — 0 when the run succeeded, 1 when it failed.
-	reportedExitCode(false, 137, true).should.equal(0);
-	reportedExitCode(false, 137, false).should.equal(1);
+	reportedExitCode(false, 137, true, false).should.equal(0);
+	reportedExitCode(false, 137, false, false).should.equal(1);
+}
+
+unittest // an agent that exits 0 on its own after a failed terminal verdict reports 1
+{
+	// Pi exits 0 even when the model call failed; only its terminal event says so.
+	const noTerminal = reportedExitCode(true, 0, false, false);
+	const failedTerminal = reportedExitCode(true, 0, false, true);
+	const okTerminal = reportedExitCode(true, 0, true, true);
+
+	[failedTerminal, noTerminal, okTerminal].should.equal([1, 0, 0]);
 }
 
 unittest
@@ -637,7 +652,7 @@ unittest
 	import std.algorithm.iteration : map;
 
 	// Exits 144, 173, 244 and 247 of the agent's own (gemini-cli's HTTP 400, 429, 500 and 503) are reported as 1.
-	[144, 173, 244, 247].map!(code => reportedExitCode(true, code, false)).should.equal([1, 1, 1, 1]);
+	[144, 173, 244, 247].map!(code => reportedExitCode(true, code, false, false)).should.equal([1, 1, 1, 1]);
 }
 
 unittest
@@ -645,7 +660,7 @@ unittest
 	import std.algorithm.iteration : map;
 
 	// Exits 130, 137 and 143, a shell's word for a signal, and the wait statuses -9 and -15 are reported unchanged.
-	[130, 137, 143, -9, -15].map!(code => reportedExitCode(true, code, false)).should.equal([130, 137, 143, -9, -15]);
+	[130, 137, 143, -9, -15].map!(code => reportedExitCode(true, code, false, false)).should.equal([130, 137, 143, -9, -15]);
 }
 
 unittest
@@ -653,7 +668,7 @@ unittest
 	import std.algorithm.iteration : map;
 
 	// Exits 127 and 128 sit on the two sides of the rule: 127 is reported unchanged, 128 as 1.
-	[127, 128].map!(code => reportedExitCode(true, code, false)).should.equal([127, 1]);
+	[127, 128].map!(code => reportedExitCode(true, code, false, false)).should.equal([127, 1]);
 }
 
 unittest

@@ -11,9 +11,19 @@ enum envProvider = "AGENT_PROVIDER";
 /// The values `AGENT_PROVIDER` may take.
 immutable string[] supportedProviders = ["foundry"];
 enum foundryProvider = supportedProviders[0];
+/// The agent-secrets keys of the Anthropic Foundry endpoint, its API key, and the header
+/// a gateway wants that key sent in (Claude and pi's `anthropic` provider).
+enum anthropicFoundryBaseUrlKey = "ANTHROPIC_FOUNDRY_BASE_URL";
+enum anthropicFoundryApiKeyKey = "ANTHROPIC_FOUNDRY_API_KEY";
+enum anthropicFoundryApiKeyHeaderKey = "ANTHROPIC_FOUNDRY_API_KEY_HEADER";
+/// The agent-secrets keys of the Azure OpenAI Foundry endpoint, its API key, and the header
+/// a gateway that refuses `Authorization: Bearer` wants that key sent in (Codex and pi's `openai` provider).
+enum azureOpenAiBaseUrlKey = "AZURE_OPENAI_BASE_URL";
+enum azureOpenAiApiKeyKey = "AZURE_OPENAI_API_KEY";
+enum azureOpenAiApiKeyHeaderKey = "AZURE_OPENAI_API_KEY_HEADER";
 
 /// The refusal for an `AGENT_PROVIDER` outside `supportedProviders`. One text for the supervisor
-/// and the codex setup script; the script passes the shell expansion `$AGENT_PROVIDER` as `provider`.
+/// and the Foundry provider steps; a step passes the shell expansion `$AGENT_PROVIDER` as `provider`.
 string unsupportedProviderMessage(string provider) @safe pure
 {
 	return format!"unsupported %s '%s' (supported: %-(%s%|, %))"(envProvider, provider, supportedProviders);

@@ -3,9 +3,10 @@ module agentcore.vendors.codex.setup;
 import std.algorithm.iteration : map;
 import std.array : join;
 
-import agentcore.core.env : envProvider, foundryProvider, unsupportedProviderMessage;
+import agentcore.core.env : azureOpenAiApiKeyHeaderKey, azureOpenAiApiKeyKey, azureOpenAiBaseUrlKey, envProvider,
+	foundryProvider;
+import agentcore.vendors.base.foundry_script : azureKeyHeaderGuard, foundryProviderGuard;
 import agentcore.vendors.base.setup : AgentSetup, ProviderSettings;
-import agentcore.vendors.codex.agent : foundryApiKeyHeaderKey, foundryApiKeyKey, foundryBaseUrlKey;
 
 
 /// The Codex CLI release a run installs unless the operator picks another. Pinned,
@@ -122,23 +123,13 @@ printf '%s' "$sha256" | grep -qx '[0-9a-f]\{64\}' || fail "codex-package_SHA256S
 	{
 		return [[
 			"bash", "-euo", "pipefail", "-c",
-			`[ -n "${` ~ envProvider ~ `:-}" ] || exit 0
-[ "$` ~ envProvider ~ `" = "` ~ foundryProvider ~ `" ] || {
-  echo "` ~ unsupportedProviderMessage("$" ~ envProvider) ~ `" >&2
+			foundryProviderGuard ~ `
+[ -n "${` ~ azureOpenAiBaseUrlKey ~ `:-}" ] || {
+  echo "` ~ envProvider ~ `=` ~ foundryProvider ~ ` needs ` ~ azureOpenAiBaseUrlKey ~ ` in agent-secrets" >&2
   exit 1
 }
-[ -n "${` ~ foundryBaseUrlKey ~ `:-}" ] || {
-  echo "` ~ envProvider ~ `=` ~ foundryProvider ~ ` needs ` ~ foundryBaseUrlKey ~ ` in agent-secrets" >&2
-  exit 1
-}
-key_header="${` ~ foundryApiKeyHeaderKey ~ `:-}"
-case "$key_header" in
-  *[!A-Za-z0-9_-]*)
-    echo "` ~ foundryApiKeyHeaderKey ~ ` in agent-secrets is not an HTTP header name" >&2
-    exit 1
-    ;;
-esac
-header_line="env_http_headers = { \"$key_header\" = \"` ~ foundryApiKeyKey ~ `\" }"
+` ~ azureKeyHeaderGuard ~ `
+header_line="env_http_headers = { \"$key_header\" = \"` ~ azureOpenAiApiKeyKey ~ `\" }"
 found=
 in_table=
 found_header=
@@ -157,7 +148,7 @@ if [ -f "$config" ]; then
   done < "$config"
   if [ -n "$found" ]; then
     [ -z "$key_header" ] || { [ -n "$found_header" ] && [ -z "$found_env_key" ]; } || {
-      echo "` ~ foundryApiKeyHeaderKey ~ ` is set, but $config already holds [model_providers.` ~ foundryProvider ~ `] that does not send the key in that header alone: put env_http_headers in place of env_key there, or remove the table" >&2
+      echo "` ~ azureOpenAiApiKeyHeaderKey ~ ` is set, but $config already holds [model_providers.` ~ foundryProvider ~ `] that does not send the key in that header alone: put env_http_headers in place of env_key there, or remove the table" >&2
       exit 1
     }
     exit 0
@@ -170,11 +161,11 @@ fi
     '' \
     '[model_providers.` ~ foundryProvider ~ `]' \
     'name = "Azure OpenAI"' \
-    "base_url = \"$` ~ foundryBaseUrlKey ~ `\""
+    "base_url = \"$` ~ azureOpenAiBaseUrlKey ~ `\""
   if [ -n "$key_header" ]; then
     printf '%s\n' "$header_line"
   else
-    printf '%s\n' 'env_key = "` ~ foundryApiKeyKey ~ `"'
+    printf '%s\n' 'env_key = "` ~ azureOpenAiApiKeyKey ~ `"'
   fi
   printf '%s\n' 'wire_api = "responses"'
 } > "$config.new"
@@ -189,81 +180,19 @@ version (unittest)
 	import std.algorithm.iteration : filter;
 	import std.algorithm.searching : all, canFind;
 	import std.array : array, replace, replicate;
-	import std.conv : octal;
-	import std.digest : LetterCase, toHexString;
-	import std.digest.sha : sha256Of;
-	import std.file : exists, mkdirRecurse, read, readText, rmdirRecurse, setAttributes, symlink, tempDir, write;
+	import std.file : exists, mkdirRecurse, readText, rmdirRecurse, write;
 	import std.path : buildPath;
-	import std.process : Config, execute;
+	import std.process : execute;
 	import std.string : splitLines, strip;
 
-	import agentcore.core.exec : findExecutable;
+	import agentcore.vendors.release_sandbox;
 
-	/// A throwaway pod in a temp dir: an empty HOME and a `bin` that is the whole
-	/// PATH — the tools the step may use, a `uname` reporting `machine`, and a
-	/// stand-in `curl` that logs its calls and serves a fake Codex package whose CLI
-	/// reports 9.9.9.
-	struct Sandbox
-	{
-		string root;
-		string home;
-		string bin;
-		string curlLog;
-		string packageSha256;
-	}
-
+	/// A pod whose release host serves a fake Codex package whose CLI reports 9.9.9.
 	Sandbox sandbox(string name, string machine)
 	{
-		Sandbox box;
-		box.root = buildPath(tempDir, "agentcore-codex-setup-" ~ name);
-		if (box.root.exists)
-			rmdirRecurse(box.root);
-		box.home = buildPath(box.root, "home");
-		box.bin = buildPath(box.root, "bin");
-		box.curlLog = buildPath(box.root, "curl.log");
-		mkdirRecurse(box.home);
-		mkdirRecurse(box.bin);
-
-		foreach (tool; ["bash", "sh", "mkdir", "tar", "gzip", "sha256sum", "sha512sum", "ln", "rm", "cp", "cat", "mv",
-			"grep", "tr", "cut", "head", "base64", "od", "sed"])
-			symlink(findExecutable(tool), buildPath(box.bin, tool));
-		writeExecutable(buildPath(box.bin, "uname"), "#!/bin/sh\necho " ~ machine ~ "\n");
-
-		const package_ = buildPath(box.root, "package");
-		mkdirRecurse(buildPath(package_, "bin"));
-		writeExecutable(buildPath(package_, "bin", "codex"), "#!/bin/sh\necho 'codex-cli 9.9.9'\n");
-		const archive = buildPath(box.root, "codex-package.tar.gz");
-		execute(["tar", "-czf", archive, "-C", package_, "bin"]).status.should.equal(0);
-		box.packageSha256 = sha256Of(cast(const(ubyte)[]) read(archive)).toHexString!(LetterCase.lower).idup;
-
-		// The release host: each URL is served from `serve/`, a package archive without a
-		// file there is the fake package, and any other URL is a 404 like `curl -f` sees.
-		writeExecutable(buildPath(box.bin, "curl"), "#!/bin/sh\necho \"$@\" >> '" ~ box.curlLog ~ `'
-out=
-url=
-while [ $# -gt 0 ]; do
-	case "$1" in
-		-o) out="$2"; shift ;;
-		http*) url="$1" ;;
-	esac
-	shift
-done
-file='` ~ buildPath(box.root, "serve") ~ `'/"$(echo "$url" | tr '/:' '__')"
-case "$url" in
-	*.tar.gz) [ -f "$file" ] || file='` ~ archive ~ `' ;;
-esac
-[ -f "$file" ] || exit 22
-if [ -n "$out" ]; then cp "$file" "$out"; else cat "$file"; fi
-`);
-		return box;
-	}
-
-	/// Make the stand-in release host answer `url` with `document`.
-	void serve(in Sandbox box, string url, string document)
-	{
-		const dir = buildPath(box.root, "serve");
-		mkdirRecurse(dir);
-		write(buildPath(dir, url.replace("/", "_").replace(":", "_")), document);
+		return releaseSandbox("codex", name, machine, [
+			PackageFile("bin/codex", "#!/bin/sh\necho 'codex-cli 9.9.9'\n", true),
+		]);
 	}
 
 	/// A release's `codex-package_SHA256SUMS` as the release lists it: the app-server
@@ -285,12 +214,6 @@ if [ -n "$out" ]; then cp "$file" "$out"; else cat "$file"; fi
 		return "https://github.com/openai/codex/releases/download/rust-v" ~ cliVersion ~ "/codex-package_SHA256SUMS";
 	}
 
-	void writeExecutable(string path, string script)
-	{
-		write(path, script);
-		setAttributes(path, octal!755);
-	}
-
 	/// The pinned packages, with the fake package's checksum in place of the real ones.
 	CodexPackage[] fakePackages(in Sandbox box)
 	{
@@ -298,17 +221,6 @@ if [ -n "$out" ]; then cp "$file" "$out"; else cat "$file"; fi
 		foreach (pinned; codexPackages)
 			packages ~= CodexPackage(pinned.machine, pinned.target, box.packageSha256);
 		return packages;
-	}
-
-	/// Run one install step inside `box`, with the pod's PATH (the CLI's install dir
-	/// in HOME first) and nothing from the host's environment.
-	auto runIn(in Sandbox box, string[] step, const string[string] podEnv = null)
-	{
-		const path = buildPath(box.home, ".local", "bin") ~ ":" ~ box.bin;
-		string[string] env = ["HOME": box.home, "PATH": path];
-		foreach (name, value; podEnv)
-			env[name] = value;
-		return execute(step, env, Config.newEnv);
 	}
 
 	/// The one provider step run in `box` with `podEnv`: its message, whether it failed,

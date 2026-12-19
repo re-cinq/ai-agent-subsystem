@@ -1,8 +1,17 @@
 module agentcore.output.terminal;
 
+import std.algorithm.comparison : among;
+import std.algorithm.iteration : filter;
+import std.range : empty, front, retro;
+
 import vibe.data.json : Json, parseJsonString;
 
-version (unittest) import fluent.asserts;
+version (unittest)
+{
+	import fluent.asserts;
+
+	import agentcore.output.test_recording : firstLineOfType;
+}
 
 /// The agent's terminal signal, derived from a single output line. `reached` is
 /// true when the line is the provider's final event; `ok` is whether the run
@@ -20,9 +29,10 @@ struct Terminal
 /// a single `{"type":"result","is_error":bool,...}`; Codex's `exec --json` ends its
 /// turn with `{"type":"turn.completed",...}` on success or `{"type":"turn.failed",...}`
 /// on an error; Gemini's `stream-json` ends with
-/// `{"type":"result","status":"success"|"error",...}`. Anything else is not terminal. Never throws — it
-/// runs on the supervisor's nothrow output path, so a malformed line is just "not
-/// terminal".
+/// `{"type":"result","status":"success"|"error",...}`; Pi's `--mode json` ends its run
+/// with `{"type":"agent_end","messages":[…],"willRetry":false}`. Anything else is not
+/// terminal. Never throws — it runs on the supervisor's nothrow output path, so a
+/// malformed line is just "not terminal".
 Terminal terminalFor(string provider, string payload) nothrow
 {
 	try
@@ -36,6 +46,8 @@ Terminal terminalFor(string provider, string payload) nothrow
 			return codexTerminal(event);
 		case "gemini":
 			return geminiTerminal(event);
+		case "pi":
+			return piTerminal(event);
 		default:
 			return claudeTerminal(event);
 		}
@@ -66,6 +78,20 @@ private Terminal codexTerminal(Json event)
 	return Terminal(true, type == "turn.completed");
 }
 
+/// `pi --mode json` exits 0 even when the model errors, so the run's `agent_end` line
+/// (skipped while `willRetry` promises another attempt) is the only failure signal: the
+/// run failed when its last assistant message stopped with `error`, `aborted` or `length`,
+/// or when no assistant message replied at all.
+private Terminal piTerminal(Json event)
+{
+	if (strAt(event, "type") != "agent_end" || boolAt(event, "willRetry"))
+		return Terminal.init;
+	auto assistants = arrayAt(event, "messages").retro.filter!(message => strAt(message, "role") == "assistant");
+	if (assistants.empty)
+		return Terminal(true, false);
+	return Terminal(true, !strAt(assistants.front, "stopReason").among("error", "aborted", "length"));
+}
+
 private string strAt(Json object, string key)
 {
 	if (object.type != Json.Type.object)
@@ -73,6 +99,15 @@ private string strAt(Json object, string key)
 	if (auto value = key in object)
 		return value.type == Json.Type.string ? value.get!string : "";
 	return "";
+}
+
+private Json[] arrayAt(Json object, string key)
+{
+	if (object.type != Json.Type.object)
+		return null;
+	if (auto value = key in object)
+		return value.type == Json.Type.array ? value.get!(Json[]) : null;
+	return null;
 }
 
 private bool boolAt(Json object, string key)
@@ -140,5 +175,23 @@ unittest // gemini success result is terminal and ok while its init and message 
 unittest // codex turn.failed is terminal and not ok
 {
 	terminalFor("codex", `{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized"}}`)
+		.should.equal(Terminal(true, false));
+}
+
+unittest // pi recorded error run's agent_end line is terminal and not ok
+{
+	terminalFor("pi", import("events/pi-cli-error.jsonl").firstLineOfType("agent_end"))
+		.should.equal(Terminal(true, false));
+}
+
+unittest // pi recorded successful run's agent_end line is terminal and ok
+{
+	terminalFor("pi", import("events/pi-cli.jsonl").firstLineOfType("agent_end"))
+		.should.equal(Terminal(true, true));
+}
+
+unittest // a pi agent_end with no assistant message is terminal and not ok
+{
+	terminalFor("pi", `{"type":"agent_end","messages":[{"role":"user","content":[]}],"willRetry":false}`)
 		.should.equal(Terminal(true, false));
 }

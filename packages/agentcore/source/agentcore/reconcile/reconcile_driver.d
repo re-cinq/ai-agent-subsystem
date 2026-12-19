@@ -33,6 +33,7 @@ import agentcore.reconcile.prune : agentsToPrune;
 import agentcore.reconcile.reconcile : ActionKind, BatchRun, batchPolled, batchTimedOut, cancelsBatch,
 	agentCliFailed, classifyFailure, coherentExitCode, decide, Decision, JobOutcome, JobState, killedWithoutUsageReason;
 import agentcore.core.types : Phase;
+import agentcore.vendors.pi.credentials : piCredentialViolation;
 import agentcore.vendors.select : agentForModel;
 import agentcore.output.event : EventSource;
 import agentcore.output.lifecycle : LifecycleEvent, LifecyclePhase = Phase, Status, toJson;
@@ -551,7 +552,8 @@ private enum batchDisabledReason = "batch execution is disabled on this controll
 
 /// Why the Agent cannot run its resolved recipe, or "": the recipe's own batch or realtime
 /// violation, else a `resumeSession` the recipe cannot honour, else a realtime recipe on a
-/// controller without a signing key, else a Station template the run pod cannot be built
+/// controller without a signing key, else a pi model or modelFallback without its provider
+/// key, else a Station template the run pod cannot be built
 /// from, else, for a non-batch recipe, its invalid `resources.mcp_servers` for the model
 /// or its `modelFallback`, else a batch recipe on a controller without batch providers
 /// (`BATCH_ENABLED` unset), else per-run input files, which a batch request has no
@@ -568,6 +570,7 @@ private string runViolation(const Agent agent, const AgentDefinitionSpec recipe,
 		resumeViolation(agent.spec.resumeSession, recipe),
 		deliveryViolation(agent, recipe),
 		buildsPod ? secretsViolation(recipe.resources.secrets) : "",
+		buildsPod ? credentialViolation(recipe) : "",
 		recipe.execution == Execution.realtime && !realtimeEnabled ? realtimeDisabledReason : "",
 		buildsPod ? templateViolation(stationTemplate, recipe) : "",
 	].find!(violation => violation.length > 0);
@@ -582,15 +585,29 @@ private string runViolation(const Agent agent, const AgentDefinitionSpec recipe,
 	return "batch execution does not support files";
 }
 
+/// Why the recipe's model lacks its provider credential, else why its `modelFallback` model
+/// does (prefixed `modelFallback: `), or "".
+private string credentialViolation(const AgentDefinitionSpec recipe)
+{
+	return modelOrFallbackViolation(recipe, model => piCredentialViolation(model, recipe.resources));
+}
+
 /// Why the recipe's model cannot run its `resources.mcp_servers`, else why its `modelFallback`
 /// model cannot (prefixed `modelFallback: `), or "".
 private string modelMcpViolation(const AgentDefinitionSpec recipe)
 {
-	const servers = recipe.resources.mcpServers;
-	const modelViolation = mcpViolation(servers, agentForModel(recipe.model).name);
+	return modelOrFallbackViolation(recipe,
+		model => mcpViolation(recipe.resources.mcpServers, agentForModel(model).name));
+}
+
+/// The recipe model's violation per `check`, else its `modelFallback` model's, prefixed
+/// `modelFallback: `, or "".
+private string modelOrFallbackViolation(const AgentDefinitionSpec recipe, scope string delegate(string model) check)
+{
+	const modelViolation = check(recipe.model);
 	if (modelViolation.length || recipe.modelFallback.length == 0)
 		return modelViolation;
-	const fallbackViolation = mcpViolation(servers, agentForModel(recipe.modelFallback).name);
+	const fallbackViolation = check(recipe.modelFallback);
 	return fallbackViolation.length ? "modelFallback: " ~ fallbackViolation : "";
 }
 
@@ -1172,6 +1189,60 @@ unittest // a claude definition whose codex modelFallback cannot run its sse mcp
 		"Failed",
 		`modelFallback: resources.mcp_servers "events": codex does not support sse, use http`,
 	]);
+}
+
+unittest // a pi model or pi modelFallback without its provider key fails Pending naming the missing secret, no Job
+{
+	import agentcore.crds.secret_ref : SecretRef;
+
+	string[] outcome(string model, string modelFallback, SecretRef[] secrets)
+	{
+		auto client = new FakeKubeClient;
+		client.station.metadata.name = "stn";
+		client.station.spec.agentDefRef = "def";
+		client.definition.spec.model = model;
+		client.definition.spec.modelFallback = modelFallback;
+		client.definition.spec.resources.secrets = secrets;
+
+		reconcileAgent(client, "ai-agents", pendingAgent("run-3p", "stn"), "img", "2026-06-22T12:00:00Z", null);
+
+		return [
+			client.createdJobs.length.to!string,
+			client.statusPatches[0]["status"]["phase"].get!string,
+			client.statusPatches[0]["status"]["failureReason"].get!string,
+		];
+	}
+
+	(outcome("pi/anthropic/claude-sonnet-4-6", "", null)
+		~ outcome("claude-sonnet-4-6", "pi/openrouter/qwen/qwen3-coder", [SecretRef("ANTHROPIC_API_KEY", "anthropic-key")])).should.equal([
+		"0",
+		"Failed",
+		"pi model pi/anthropic/claude-sonnet-4-6 needs a resources.secrets entry named ANTHROPIC_API_KEY",
+		"0",
+		"Failed",
+		"modelFallback: pi model pi/openrouter/qwen/qwen3-coder needs a resources.secrets entry named OPENROUTER_API_KEY",
+	]);
+}
+
+unittest // a pi definition with no secrets run by an Agent whose own secrets hold ANTHROPIC_API_KEY creates its Job without a failure
+{
+	import std.algorithm : canFind, filter, map;
+	import std.array : array, join;
+	import agentcore.crds.secret_ref : SecretRef;
+
+	auto client = new FakeKubeClient;
+	client.station.metadata.name = "stn";
+	client.station.spec.agentDefRef = "def";
+	client.definition.spec.model = "pi/anthropic/claude-sonnet-4-6";
+	auto agent = pendingAgent("run-3q", "stn");
+	agent.spec.secrets = [SecretRef("ANTHROPIC_API_KEY", "anthropic-key")];
+
+	reconcileAgent(client, "ai-agents", agent, "img", "2026-06-22T12:00:00Z", null);
+
+	[
+		client.createdJobs.length.to!string,
+		client.statusPatches.map!(patch => "failureReason" in patch["status"] ? "failed" : "ok").join(","),
+	].should.equal(["1", "ok"]);
 }
 
 unittest

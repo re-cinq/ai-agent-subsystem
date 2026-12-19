@@ -81,6 +81,7 @@ string batchViolation(const AgentDefinitionSpec spec) @safe
 		tuple("resources.conversation", spec.resources.conversation.id.length > 0),
 		tuple("the exec model", vendor == Vendor.exec),
 		tuple("opencode models", vendor == Vendor.opencode),
+		tuple("pi models", vendor == Vendor.pi),
 		tuple("output.watch", spec.output.watch.length > 0),
 	].find!(rule => rule[1]);
 	if (unsupported.length > 0)

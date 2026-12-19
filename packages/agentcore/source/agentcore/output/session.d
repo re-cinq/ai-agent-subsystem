@@ -6,7 +6,12 @@ import std.range : retro;
 
 import vibe.data.json : Json, parseJsonString;
 
-version (unittest) import fluent.asserts;
+version (unittest)
+{
+	import fluent.asserts;
+
+	import agentcore.output.test_recording : firstLineOfType;
+}
 
 /// Discriminator of the event carrying the harness session id, so a caller can pass
 /// it back as `spec.resumeSession` to continue the conversation.
@@ -14,9 +19,10 @@ enum sessionKind = "session";
 
 /// The harness session id announced by `payload`, or "" when the line announces none.
 /// Claude's `stream-json` opens with `{"type":"system","subtype":"init","session_id":…}`,
-/// Codex's `exec --json` with `{"type":"thread.started","thread_id":…}` and Gemini's
-/// `stream-json` with `{"type":"init","session_id":…}`. Never throws — it runs on the
-/// supervisor's nothrow output path.
+/// Codex's `exec --json` with `{"type":"thread.started","thread_id":…}`, Gemini's
+/// `stream-json` with `{"type":"init","session_id":…}` and Pi's `--mode json` with
+/// `{"type":"session","id":…}`. Never throws — it runs on the supervisor's nothrow
+/// output path.
 string sessionIdFor(string provider, string payload) nothrow
 {
 	try
@@ -30,6 +36,8 @@ string sessionIdFor(string provider, string payload) nothrow
 			return strAt(event, "type") == "thread.started" ? strAt(event, "thread_id") : "";
 		case "gemini":
 			return strAt(event, "type") == "init" ? strAt(event, "session_id") : "";
+		case "pi":
+			return strAt(event, "type") == "session" ? strAt(event, "id") : "";
 		default:
 			return strAt(event, "type") == "system" && strAt(event, "subtype") == "init"
 				? strAt(event, "session_id") : "";
@@ -124,4 +132,16 @@ unittest // a pod log without session events yields no id
 {
 	lastSessionId(`{"source":{},"event":{"type":"result"}}` ~ "\nplain\n").should.equal("");
 	lastSessionId("").should.equal("");
+}
+
+unittest // pi recorded session line carries the session id
+{
+	sessionIdFor("pi", import("events/pi-cli-error.jsonl").firstLineOfType("session"))
+		.should.equal("01a288b8-e63e-7378-945d-dc84e281c08b");
+}
+
+unittest // pi recorded successful run's session line carries its id
+{
+	sessionIdFor("pi", import("events/pi-cli.jsonl").firstLineOfType("session"))
+		.should.equal("01a28987-fb3c-72c8-9515-9e399dc38e51");
 }

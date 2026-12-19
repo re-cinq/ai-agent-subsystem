@@ -1,6 +1,6 @@
 ---
 title: Choose CLI versions
-description: Change or roll back the Claude, Codex, Gemini or OpenCode CLI version runs install, without a new subsystem release.
+description: Change or roll back the Claude, Codex, Gemini, OpenCode or Pi CLI version runs install, without a new subsystem release.
 ---
 
 Each run installs the agent CLI its `model` routes to. The versions come from the
@@ -64,6 +64,7 @@ kubectl patch configmap agent-subsystem-versions -n ai-agents --type merge \
 | `cli.codex` | `codex-cli` | An exact version, such as `0.142.5` |
 | `cli.gemini` | `gemini-cli` | An exact version, such as `0.62.0` |
 | `cli.opencode` | `opencode-cli` | An exact 1.x version, such as `1.0.180`, or `latest` (the default) |
+| `cli.pi` | `pi-cli` | An exact version, such as `1.10.0` |
 
 A pre-release suffix such as `0.168.0-alpha.1` is accepted. Ranges and a leading `v` are not. Helm
 rejects a malformed value at install time. One patched straight into the ConfigMap fails the run in
@@ -84,6 +85,8 @@ Only the default versions are tested with the subsystem.
   `permission_mode: bypass`. Versions up to 0.68.0 were checked and still do, which is why the
   default stays at 0.62.0.
 - **OpenCode**: `latest` can change between two runs. Set an exact version to stop that.
+- **Pi**: its release archives link against glibc, so any version runs only on a glibc agent image,
+  not on Alpine.
 
 ## How downloads are verified
 
@@ -93,6 +96,7 @@ Only the default versions are tested with the subsystem.
 | Codex | Default version: the SHA-256 compiled into the init. Others: the release's `codex-package_SHA256SUMS` |
 | Gemini | The SHA-512 the npm registry publishes for the version |
 | OpenCode | Not verified by the subsystem; OpenCode's own installer downloads it |
+| Pi | Default version: the SHA-256 compiled into the init, per architecture. Others: the release's `SHA256SUMS` |
 
 A missing or different checksum fails the init, and nothing is installed. A published checksum comes
 from the same vendor as the download: it catches a damaged file, not a compromised vendor.

@@ -37,11 +37,12 @@
     "cli": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["claude", "codex", "gemini", "opencode"],
+      "required": ["claude", "codex", "gemini", "pi", "opencode"],
       "properties": {
         "claude": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$" },
         "codex": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$" },
         "gemini": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$" },
+        "pi": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?$" },
         "opencode": { "type": "string", "pattern": "^(latest|[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.]+)?)$" }
       }
     },

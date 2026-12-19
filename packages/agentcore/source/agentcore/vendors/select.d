@@ -21,6 +21,8 @@ import agentcore.vendors.gemini.agent : GeminiAgent;
 import agentcore.vendors.gemini.setup : GeminiSetup, geminiCliVersion;
 import agentcore.vendors.opencode.agent : OpenCodeAgent;
 import agentcore.vendors.opencode.setup : OpenCodeSetup;
+import agentcore.vendors.pi.agent : PiAgent;
+import agentcore.vendors.pi.setup : PiSetup, piCliVersion, piPackages;
 
 /// The environment `vendor`'s CLI needs for `provider`; empty for a vendor without the hook
 /// or an empty `provider`. Throws for a `provider` outside `supportedProviders`.
@@ -48,6 +50,8 @@ Agent agentForModel(string model) @safe
 		return new GeminiAgent;
 	case Vendor.opencode:
 		return new OpenCodeAgent;
+	case Vendor.pi:
+		return new PiAgent;
 	}
 }
 
@@ -62,6 +66,7 @@ AgentSetup[] allAgentSetups(string cliVersion = "") @safe
 		new ExecSetup,
 		new GeminiSetup(orCompiled(cliVersion, geminiCliVersion)),
 		new OpenCodeSetup(orCompiled(cliVersion, latestCliVersion)),
+		new PiSetup(piPackages, orCompiled(cliVersion, piCliVersion)),
 	];
 }
 
@@ -112,6 +117,15 @@ version (unittest) import fluent.asserts;
 	agentForModel("executive-model").name.should.equal("claude"); // exact match only, no substring
 }
 
+@safe unittest // pi and pi/ model ids, gpt and gemini ones included, run on the pi adapter
+{
+	import std.algorithm.iteration : map;
+	import std.array : array;
+
+	["pi", "pi/anthropic/claude-sonnet-4-6", "pi/openai/gpt-5", "PI/google/gemini-3.1-pro"]
+		.map!(model => agentForModel(model).name).array.should.equal(["pi", "pi", "pi", "pi"]);
+}
+
 @safe unittest
 {
 	// Installer selection follows the same routing, so the installed CLI matches
@@ -125,7 +139,7 @@ version (unittest) import fluent.asserts;
 
 	agentSetupForModel("exec").name.should.equal("exec");
 
-	allAgentSetups().length.should.equal(5);
+	allAgentSetups().length.should.equal(6);
 	agentSetupByName("codex").name.should.equal("codex");
 	agentSetupByName("gemini").name.should.equal("gemini");
 	(agentSetupByName("nope") is null).should.equal(true);
@@ -146,6 +160,11 @@ version (unittest) import fluent.asserts;
 	validatedProviderEnv(agentForModel("gpt-5-codex"), "foundry").length.should.equal(0);
 }
 
+@safe unittest // validatedProviderEnv returns no environment for pi with provider foundry
+{
+	validatedProviderEnv(agentForModel("pi/anthropic/claude-sonnet-4-6"), "foundry").length.should.equal(0);
+}
+
 @safe unittest // validatedProviderEnv returns no environment for gemini, which has no provider hook, with provider foundry
 {
 	validatedProviderEnv(agentForModel("gemini-3.1-pro-preview"), "foundry").length.should.equal(0);
@@ -157,20 +176,22 @@ version (unittest) import fluent.asserts;
 		.withMessage.equal("unsupported AGENT_PROVIDER 'bedrock' (supported: foundry)");
 }
 
-unittest
+@safe unittest // validatedProviderEnv throws unsupported AGENT_PROVIDER 'bedrock' for pi with provider bedrock
+{
+	({ validatedProviderEnv(agentForModel("pi/anthropic/claude-sonnet-4-6"), "bedrock"); }).should.throwException!Exception
+		.withMessage.equal("unsupported AGENT_PROVIDER 'bedrock' (supported: foundry)");
+}
+
+unittest // chart values and deploy/versions.yaml publish the claude, codex, gemini and pi pins
 {
 	import std.file : readText;
 	import std.path : buildNormalizedPath, dirName;
-	import std.algorithm.searching : canFind;
-	import agentcore.vendors.claude.setup : claudeCliVersion;
-	import agentcore.vendors.codex.setup : codexCliVersion;
-	import agentcore.vendors.gemini.setup : geminiCliVersion;
 
 	// The agent-subsystem-versions ConfigMap publishes the CLI each init installs.
 	const deploy = buildNormalizedPath(dirName(__FILE_FULL_PATH__), "../../../../../deploy");
 	const values = readText(buildNormalizedPath(deploy, "chart/values.yaml"));
 	const versions = readText(buildNormalizedPath(deploy, "versions.yaml"));
-	foreach (vendor, pin; ["claude": claudeCliVersion, "codex": codexCliVersion, "gemini": geminiCliVersion])
+	foreach (vendor, pin; ["claude": claudeCliVersion, "codex": codexCliVersion, "gemini": geminiCliVersion, "pi": piCliVersion])
 	{
 		values.canFind("\n  " ~ vendor ~ `: "` ~ pin ~ "\"\n").should.equal(true);
 		versions.canFind("\n  " ~ vendor ~ `-cli: "` ~ pin ~ "\"\n").should.equal(true);
@@ -194,8 +215,24 @@ unittest
 
 @safe unittest // an empty version keeps each vendor's compiled install steps
 {
-	foreach (model; ["claude-sonnet-4-6", "gpt-5-codex", "gemini-3.1-pro-preview", "opencode"])
+	const models = [
+		"claude-sonnet-4-6", "gpt-5-codex", "gemini-3.1-pro-preview", "opencode", "pi/anthropic/claude-sonnet-4-6",
+	];
+	foreach (model; models)
 		agentSetupForModel(model, "").installSteps.should.equal(agentSetupForModel(model).installSteps);
+}
+
+@safe unittest // a pi/ model installs the pi CLI, at the version asked for, never claude's
+{
+	import std.algorithm.iteration : map;
+	import std.array : join;
+	import std.conv : to;
+
+	const model = "pi/anthropic/claude-sonnet-4-6";
+	const script = agentSetupForModel(model, "1.9.0").installSteps.map!(step => step.join(" ")).join("\n");
+
+	[agentSetupForModel(model).name, script.canFind("releases/download/v1.9.0/").to!string]
+		.should.equal(["pi", "true"]);
 }
 
 @safe unittest // an exec run with a version still has no install steps

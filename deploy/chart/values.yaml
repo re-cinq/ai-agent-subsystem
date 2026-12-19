@@ -17,6 +17,7 @@ cli:
   claude: "2.1.329"
   codex: "0.167.1"
   gemini: "0.62.0"
+  pi: "1.10.0"
   opencode: "latest"
 
 # Each toggle reproduces the deploy/components/<name> kustomize component.

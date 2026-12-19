@@ -57,7 +57,7 @@ A batch definition may not set any field that needs the CLI harness. The Agent f
 - `allowed_tools`, `disallowed_tools` or `max_turns`
 - `resources.repos`, `resources.mcp_servers`, `resources.skills` or `resources.conversation`
 - `output.watch`
-- the `exec` model, or an opencode model
+- the `exec` model, or an opencode or pi model
 
 The Agent itself may not set `spec.files` (`batch execution does not support files`). An Agent's
 `spec.model` overrides the definition's model as it does for a Job, and the override goes through the

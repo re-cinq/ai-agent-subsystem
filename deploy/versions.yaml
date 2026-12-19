@@ -16,5 +16,6 @@ data:
   claude-cli: "2.1.329"
   codex-cli: "0.167.1"
   gemini-cli: "0.62.0"
+  pi-cli: "1.10.0"
   # OpenCode has no pinned default: its official installer picks the newest 1.x.
   opencode-cli: "latest"

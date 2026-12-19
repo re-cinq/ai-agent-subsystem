@@ -117,7 +117,7 @@ A session ends in one of these ways:
 
 Before the pod exits, the supervisor saves the conversation to `<source>/<session id>` when three
 things hold: the definition sets `resources.conversation.source`, the session id is known, and the
-vendor keeps conversation state. opencode and `exec` never save. A Codex or Gemini session learns its id
+vendor keeps conversation state. opencode and `exec` never save. A Codex, Gemini or Pi session learns its id
 from its first turn, so one closed before any turn ran saves nothing and records no `status.sessionId`.
 A fresh Claude session's id is the Agent's `metadata.uid`, known from the start.
 
@@ -153,6 +153,7 @@ the next resume continues from there.
 | Claude | One process for the whole session, each prompt sent as a `stream-json` line on stdin | Same session id |
 | Codex | One `codex exec` per turn; later turns run `codex exec resume <thread id>` | Codex may report a new thread id after a resume. `status.sessionId` follows the last one. |
 | Gemini | One process per turn; later turns run `--resume latest` | Same restored state |
+| Pi | One `pi --mode json` per turn; later turns run `--session <id>` with the id the first turn announced | Same session id |
 | opencode, `exec` | One fresh process per turn, with no memory of earlier turns. The session raises an `agent`/`running` event with reason `no-continuity`. | Not supported: `resumeSession` fails with `<vendor> cannot resume a session` |
 
 ## Limits

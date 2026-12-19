@@ -133,6 +133,10 @@ Run pods get an **egress-only** NetworkPolicy. Ingress is denied; egress is limi
   private ranges and link-local `169.254.0.0/16` — so the agent can't reach cluster-internal services
   (SSRF) or steal credentials from the cloud metadata endpoint `169.254.169.254`.
 
+A Pi run needs nothing beyond that: its init downloads the CLI from GitHub releases
+(`github.com`, `objects.githubusercontent.com`), and the run calls the API of the provider its model
+id names. The adapter sets `PI_OFFLINE=1`, so Pi makes no calls to `pi.dev`.
+
 With the realtime component, a second policy, `agent-job-realtime-ingress`, admits ingress to run pods
 labelled `agents.re-cinq.com/execution: realtime` from controller pods only, on TCP 8090, where the
 supervisor takes prompts. Policies add up, so every other ingress stays denied. Where the CNI does not

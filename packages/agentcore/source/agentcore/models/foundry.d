@@ -71,6 +71,7 @@ HttpRequest probeRequest(Vendor vendor, string endpoint, string apiKey, string m
 	case Vendor.gemini:
 	case Vendor.exec:
 	case Vendor.opencode:
+	case Vendor.pi:
 		enforce(false, format!"no Foundry probe for vendor %s"(vendor));
 		assert(0);
 	}

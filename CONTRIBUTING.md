@@ -91,10 +91,10 @@ local pass means CI parity.
 
 ### Raising a default CLI version
 
-The defaults are D constants: `claudeCliVersion`, `codexCliVersion` and `geminiCliVersion` in
+The defaults are D constants: `claudeCliVersion`, `codexCliVersion`, `geminiCliVersion` and `piCliVersion` in
 `packages/agentcore/source/agentcore/vendors/<vendor>/setup.d`. To raise one, change together:
 
-- the constant and, for Claude and Codex, the SHA-256 of each architecture next to it;
+- the constant and, for Claude, Codex and Pi, the SHA-256 of each architecture next to it;
 - for Claude, the same version and hashes in `scripts/container/Dockerfile.agent`;
 - `cli.<vendor>` in `deploy/chart/values.yaml` and `<vendor>-cli` in `deploy/versions.yaml`.
 
@@ -125,6 +125,12 @@ CLI run of the same vendor:
   `OPENAI_API_KEY`; the CLI recorder hands it to codex as `CODEX_API_KEY`, the variable
   `codex exec` reads. `testdata/events/codex-cli-error.jsonl` is a real codex-cli 0.142.5 run with
   an invalid key.
+- Pi: `testdata/events/pi-cli.jsonl` and `pi-cli-error.jsonl` (from `make record-fixtures-pi`,
+  which runs `scripts/record-cli-events.sh "" pi` with the Pi version pinned as `piCliVersion` in
+  `vendors/pi/setup.d`, or `PI_CLI`, with the run pod's flags). The success run needs
+  `ANTHROPIC_API_KEY`, or `PI_MODEL` plus `PI_AUTH_JSON` for a subscription sign-in; the error run
+  uses the invalid key `invalid` and `RECORD_ERROR=1`. These are not batch fixtures: they pin the
+  terminal, session and usage readers. Pi has no batch API.
 
 **Pending re-record:** `gemini-cli.jsonl` and every `testdata/batch/gemini-*.json` fixture were
 written by hand from gemini-cli 0.62.0's stream-json source and Google's Batch API reference,
@@ -143,7 +149,8 @@ with a key, review the diff, commit it, and drop this note. `openai-request.json
 recorder; reconcile them with the recorded shapes by hand.
 
 - `make record-fixtures` re-records the Claude files in place, `make record-fixtures-gemini` the
-  Gemini ones, `make record-fixtures-openai` the codex and OpenAI ones. Review the diff and commit it, for example after raising a CLI pin.
+  Gemini ones, `make record-fixtures-openai` the codex and OpenAI ones, `make record-fixtures-pi`
+  the Pi ones. Review the diff and commit it, for example after raising a CLI pin.
 - `make itest-batch` records into a temp dir, puts the recordings over the fixtures, runs
   `dub test :agentcore`, then restores the committed fixtures. `VENDOR=gemini` does the same for
   Gemini, `VENDOR=openai` for codex and OpenAI. Set `KEEP_FIXTURES=1` to keep the recordings instead. Run it on release and whenever a CLI

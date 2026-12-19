@@ -2,7 +2,7 @@
 # Record an agent CLI's stream-json events for a single-turn, no-tool run into
 # <testdata>/events/<vendor>-cli.jsonl (default testdata: packages/agentcore/testdata).
 #
-# Usage: record-cli-events.sh [testdata] [claude|gemini|codex]   (vendor defaults to claude)
+# Usage: record-cli-events.sh [testdata] [claude|gemini|codex|pi]   (vendor defaults to claude)
 #
 # claude: uses the CLI version pinned in scripts/container/Dockerfile.agent (downloaded and
 # checksum-verified, as the image build does) with the flags vendors/claude/agent.d passes.
@@ -20,6 +20,17 @@
 # with the flags vendors/codex/agent.d passes. Needs OPENAI_API_KEY, handed to the CLI as CODEX_API_KEY
 # (`codex exec` does not read OPENAI_API_KEY); the run costs one gpt-5-mini call. Set
 # CODEX_CLI to an installed binary to skip the install.
+#
+# pi: uses the Pi CLI version pinned in vendors/pi/setup.d (piCliVersion, the GitHub release
+# archive checksum-verified against piPackages, as the init container does) with the flags
+# vendors/pi/agent.d passes. PI_MODEL picks the model (default anthropic/claude-haiku-5-5, which
+# needs ANTHROPIC_API_KEY; the run costs one call). For a subscription sign-in instead of a key,
+# e.g. PI_MODEL=openai-codex/gpt-6-luna, log in once with `pi` and `/login openai-codex`, then
+# set PI_AUTH_JSON=~/.pi/agent/auth.json: the run's isolated HOME gets a copy, removed afterwards.
+# Set PI_CLI to an installed binary to skip the download.
+#
+# RECORD_ERROR=1 keeps a run that failed instead, as <vendor>-cli-error.jsonl: record one
+# with an invalid key (e.g. ANTHROPIC_API_KEY=invalid) to pin how the CLI reports a failure.
 #
 # Either way the fixture is what a run pod prints; with a CLI override the recording
 # reflects that version, not the pinned one. Each run gets an isolated HOME (and CODEX_HOME).
@@ -85,6 +96,27 @@ download_pinned_codex() {
 	echo "$scratch/codex-package/bin/codex"
 }
 
+download_pinned_pi() {
+	local setup="$repo/packages/agentcore/source/agentcore/vendors/pi/setup.d" target sha version
+	case "$(uname -m)" in
+	x86_64) target=linux-x64 ;;
+	aarch64 | arm64) target=linux-arm64 ;;
+	*)
+		echo "unsupported machine: $(uname -m)" >&2
+		exit 1
+		;;
+	esac
+	version="$(sed -n 's/^enum piCliVersion = "\(.*\)";/\1/p' "$setup")"
+	sha="$(sed -n "s/.*\"$target\", \"\([0-9a-f]\{64\}\)\".*/\1/p" "$setup")"
+	curl -fsSL -o "$scratch/pi.tar.gz" \
+		"https://github.com/earendil-works/pi/releases/download/v$version/pi-$target.tar.gz"
+	echo "$sha  $scratch/pi.tar.gz" | sha256sum -c - >/dev/null
+	mkdir -p "$scratch/pi-package"
+	tar -xzf "$scratch/pi.tar.gz" -C "$scratch/pi-package"
+	echo "$scratch/pi-package/pi/pi"
+}
+
+checked_events=1
 case "$vendor" in
 claude)
 	: "${ANTHROPIC_API_KEY:?ANTHROPIC_API_KEY must be set}"
@@ -110,24 +142,45 @@ codex)
 	}
 	succeeded='"type":"turn.completed"'
 	;;
+pi)
+	pi_model="${PI_MODEL:-anthropic/claude-haiku-5-5}"
+	if [ -n "${PI_AUTH_JSON:-}" ]; then
+		install -D -m 0600 "$PI_AUTH_JSON" "$scratch/home/.pi/agent/auth.json"
+	elif [[ "$pi_model" == anthropic/* ]]; then
+		: "${ANTHROPIC_API_KEY:?ANTHROPIC_API_KEY must be set, or PI_AUTH_JSON for a subscription sign-in}"
+	fi
+	cli="${PI_CLI:-$(download_pinned_pi)}"
+	run() {
+		PI_OFFLINE=1 "$cli" --mode json --approve --model "$pi_model" -- "$prompt" </dev/null
+	}
+	# agent_settled follows agent_end, which carries the run's stopReason.
+	succeeded='"stopReason":"stop"'
+	checked_events=2
+	;;
 *)
-	echo "unknown vendor: $vendor (want claude, gemini or codex)" >&2
+	echo "unknown vendor: $vendor (want claude, gemini, codex or pi)" >&2
 	exit 1
 	;;
 esac
 
-recording="$scratch/$vendor-cli.jsonl"
+fixture="$vendor-cli${RECORD_ERROR:+-error}.jsonl"
+recording="$scratch/$fixture"
 mkdir -p "$scratch/home" "$scratch/work" "$testdata/events"
 (
 	cd "$scratch/work"
 	HOME="$scratch/home" run
 ) >"$recording" || true
 
-if ! tail -n 1 "$recording" | grep -q "$succeeded"; then
-	echo "$vendor CLI run failed; its last event:" >&2
-	tail -n 1 "$recording" >&2 || true
+if tail -n "$checked_events" "$recording" | grep -q "$succeeded"; then succeeded_run=1; else succeeded_run=""; fi
+if [ -n "${RECORD_ERROR:-}" ] && [ -n "$succeeded_run" ]; then
+	echo "$vendor CLI run succeeded, but RECORD_ERROR asks for a failed run" >&2
 	exit 1
 fi
-mv "$recording" "$testdata/events/$vendor-cli.jsonl"
+if [ -z "${RECORD_ERROR:-}" ] && [ -z "$succeeded_run" ]; then
+	echo "$vendor CLI run failed; its last events:" >&2
+	tail -n "$checked_events" "$recording" >&2 || true
+	exit 1
+fi
+mv "$recording" "$testdata/events/$fixture"
 
-echo "recorded $vendor $("$cli" --version) events to $testdata/events/$vendor-cli.jsonl" >&2
+echo "recorded $vendor $("$cli" --version) events to $testdata/events/$fixture" >&2
