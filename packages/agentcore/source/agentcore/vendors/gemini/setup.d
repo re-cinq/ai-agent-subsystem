@@ -21,6 +21,27 @@ import agentcore.vendors.gemini.policy : geminiBypassPolicyToml;
 /// or hook can, so the pin stays.
 enum geminiCliVersion = "0.62.0";
 
+/// gemini-cli sets empty `GIT_CONFIG_VALUE_n` pairs, among them `diff.external=""`,
+/// which makes `git diff` die. This `git` wrapper drops every pair with an empty value,
+/// renumbers the rest and runs the next real git on the PATH. The pod puts
+/// `~/.local/bin` first, so the shells gemini-cli starts find it before git.
+enum gitConfigWrapper = `#!/usr/bin/env bash
+kept=0
+for ((index = 0; index < ${GIT_CONFIG_COUNT:-0}; index++)); do
+  key="GIT_CONFIG_KEY_$index" value="GIT_CONFIG_VALUE_$index"
+  setting="${!key-}" content="${!value-}"
+  unset "$key" "$value"
+  [ -n "$content" ] || continue
+  export "GIT_CONFIG_KEY_$kept=$setting" "GIT_CONFIG_VALUE_$kept=$content"
+  kept=$((kept + 1))
+done
+[ -z "${GIT_CONFIG_COUNT-}" ] || export GIT_CONFIG_COUNT=$kept
+for git in $(type -aP git); do
+  [ "$git" -ef "$0" ] || exec "$git" "$@"
+done
+echo "git: command not found" >&2
+exit 127`;
+
 /// Install the Gemini CLI from its npm tarball, without npm. Gemini ships no
 /// curl installer — the URL v0.10.8 used (dl.google.com/gemini/install.sh)
 /// does not exist and 404s every gemini run at init — and the init container
@@ -87,6 +108,8 @@ final class GeminiSetup : AgentSetup, McpSettings
 
 	override string[][] installSteps() const @safe
 	{
+		enum writeWrapper = `mkdir -p "$HOME/.local/bin" && printf '%s\n' "$1" > "$HOME/.local/bin/git" && chmod +x "$HOME/.local/bin/git"`;
+
 		return [[
 			"bash", "-euo", "pipefail", "-c",
 			`command -v gemini >/dev/null 2>&1 && exit 0
@@ -104,7 +127,7 @@ tar -xzf "$tarball" -C "$share"
 rm -f "$tarball"
 printf '#!/usr/bin/env bash\nexec node "$HOME/.local/share/gemini-cli/package/bundle/gemini.js" "$@"\n' > "$HOME/.local/bin/gemini"
 chmod +x "$HOME/.local/bin/gemini"`,
-		]];
+		], ["bash", "-c", writeWrapper, "write-git-wrapper", gitConfigWrapper]];
 	}
 }
 
@@ -119,7 +142,7 @@ version (unittest) import std.algorithm.searching : canFind;
 	gemini.requires.canFind("base64").should.equal(true);
 
 	auto steps = gemini.installSteps;
-	steps.length.should.equal(1);
+	steps.length.should.equal(2);
 	steps[0][0 .. 4].should.equal(["bash", "-euo", "pipefail", "-c"]);
 	// The npm registry tarball, not an installer script: no gemini curl
 	// installer exists (v0.10.8's URL 404ed every run), and the package is a
@@ -327,8 +350,7 @@ unittest // a gemini tarball the registry does not serve fails the step without 
 	write(buildPath(root, "metadata.json"), metadataJson(geminiCliVersion, integrityOf("the package")));
 	serveFile(root, metadataUrl(geminiCliVersion), buildPath(root, "metadata.json"));
 
-	foreach (step; (new GeminiSetup).installSteps)
-		runInGeminiSandbox(root, step).status.should.not.equal(0);
+	runInGeminiSandbox(root, (new GeminiSetup).installSteps[0]).status.should.not.equal(0);
 
 	buildPath(root, "home", ".local", "bin", "gemini").exists.should.equal(false);
 }
@@ -389,4 +411,51 @@ version (unittest)
 		"[[rule]]\ntoolName = \"*\"\ndecision = \"allow\"\npriority = 100\nallowRedirection = true\n\n"
 			~ "[[rule]]\ntoolName = \"ask_user\"\ndecision = \"deny\"\npriority = 200",
 	]);
+}
+
+unittest // git diff prints the change when gemini-cli sets empty GIT_CONFIG pairs including diff.external, and the pair core.pager=cat survives
+{
+	const root = geminiSandbox("git-config");
+	scope (exit)
+		rmdirRecurse(root);
+	write(buildPath(root, "bin", "gemini"), "#!/bin/sh\necho 1.0.0\n");
+	setAttributes(buildPath(root, "bin", "gemini"), octal!755);
+	symlink(findExecutable("git"), buildPath(root, "bin", "git"));
+	foreach (step; (new GeminiSetup).installSteps)
+		runInGeminiSandbox(root, step).status.should.equal(0);
+
+	const repo = buildPath(root, "repo");
+	mkdirRecurse(repo);
+	const realGit = ["git", "-c", "user.name=tester", "-c", "user.email=tester@example.com"];
+	execute(realGit ~ ["init", "-q"], null, Config.none, size_t.max, repo).status.should.equal(0);
+	write(buildPath(repo, "tracked.txt"), "before\n");
+	execute(realGit ~ ["add", "tracked.txt"], null, Config.none, size_t.max, repo).status.should.equal(0);
+	execute(realGit ~ ["commit", "-q", "-m", "first"], null, Config.none, size_t.max, repo).status.should.equal(0);
+	write(buildPath(repo, "tracked.txt"), "after\n");
+
+	const home = buildPath(root, "home");
+	string[string] geminiEnv = [
+		"HOME": home,
+		"PATH": buildPath(home, ".local", "bin") ~ ":" ~ buildPath(root, "bin"),
+		"GIT_CONFIG_COUNT": "8",
+		"GIT_CONFIG_GLOBAL": "/dev/null",
+		"GIT_CONFIG_SYSTEM": "/dev/null",
+		"GIT_CONFIG_NOSYSTEM": "1",
+	];
+	const pairs = [["credential.helper", ""], ["core.fsmonitor", ""], ["core.hooksPath", ""], ["core.sshCommand", ""],
+		["core.pager", "cat"], ["core.editor", ""], ["sequence.editor", ""], ["diff.external", ""]];
+	foreach (index, pair; pairs)
+	{
+		import std.conv : to;
+
+		geminiEnv["GIT_CONFIG_KEY_" ~ index.to!string] = pair[0];
+		geminiEnv["GIT_CONFIG_VALUE_" ~ index.to!string] = pair[1];
+	}
+
+	const diff = execute(["bash", "-c", "git diff"], geminiEnv, Config.newEnv, size_t.max, repo);
+	const pager = execute(["bash", "-c", "git config --get core.pager"], geminiEnv, Config.newEnv, size_t.max, repo);
+
+	[diff.status == 0 ? "diff ok" : "diff failed", diff.output.canFind("-before\n+after\n") ? "shows change" : "no change shown",
+		pager.output]
+		.should.equal(["diff ok", "shows change", "cat\n"]);
 }

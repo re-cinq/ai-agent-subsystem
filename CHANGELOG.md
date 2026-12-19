@@ -14,6 +14,10 @@ the npm package versions.
 
 - **An agent that exits 0 after reporting a failure fails the run.** When the CLI's last event says the run failed but the process exits 0, the run now ends `Failed` with exit code 1 instead of `Succeeded`, and starts its `modelFallback`. Pi exits 0 on a failed model call; other CLIs that already exit non-zero are unaffected.
 
+### Fixed
+
+- **`git diff` works in Gemini runs.** gemini-cli starts every shell command with empty git settings, `diff.external` among them, and git then fails with `external diff died`. The init now puts a `git` wrapper on a Gemini run's PATH that drops the empty ones. A clone's own credential helper, SSH command and git hooks apply to the agent's git commands again, as they do on the other CLIs.
+
 ## v0.24.1
 
 ### Fixed
