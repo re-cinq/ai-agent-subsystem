@@ -11,6 +11,7 @@ import std.string : strip;
 
 import vibe.core.log : logError, logInfo;
 import vibe.http.client : HTTPClientRequest, HTTPClientResponse, HTTPClientSettings, requestHTTP;
+import vibe.inet.url : URL;
 import vibe.http.common : HTTPMethod, httpMethodString;
 import vibe.stream.operations : readAllUTF8, readLine;
 import vibe.stream.tls : TLSContext;
@@ -135,6 +136,10 @@ final class HttpKubeClient : KubeClient, LeaseClient, AgentInformerClient, Model
 		this.cachedToken = config.token;
 		this.settings = makeSettings(config.caFile, apiReadTimeout);
 		this.watchSettings = makeSettings(config.caFile, watchReadTimeout);
+		// The connection pool is keyed by peer name, not by settings; naming the host keeps the
+		// watch out of the pool whose connections carry the short read timeout.
+		if (config.apiBase.length)
+			this.watchSettings.tlsPeerName = URL(config.apiBase).host;
 	}
 
 	/// Build client settings with connect + read timeouts and the in-cluster CA, so a
@@ -370,9 +375,12 @@ final class HttpKubeClient : KubeClient, LeaseClient, AgentInformerClient, Model
 					res.dropBody();
 					throw new Exception("watch agents: unexpected status " ~ res.statusCode.to!string);
 				}
-				while (!res.bodyReader.empty)
+				// One reader for the whole body: vibe asserts on a `bodyReader` asked for
+				// again once the body has ended, which is how a clean close looks.
+				auto reader = res.bodyReader;
+				while (!reader.empty)
 				{
-					auto line = cast(string) res.bodyReader.readLine(maxWatchLineBytes, "\n");
+					auto line = cast(string) reader.readLine(maxWatchLineBytes, "\n");
 					if (line.length)
 						onLine(line);
 				}
@@ -1121,4 +1129,37 @@ unittest // podResult takes only a 400 on the agent log as an empty log; a 403 o
 
 	forbidden.should.equal("logs for p1: unexpected status 403");
 	serverError.should.equal("logs for p1: unexpected status 500");
+}
+
+unittest // a watch after an ordinary request outlives an idle spell of 4 ordinary read timeouts and ends without an error when the server closes it
+{
+	import core.time : msecs;
+	import vibe.core.core : sleep;
+	import vibe.http.server : HTTPServerRequest, HTTPServerResponse, HTTPServerSettings, listenHTTP;
+
+	const watchLine = `{"type":"ADDED"}`;
+	auto settings = new HTTPServerSettings;
+	settings.port = 0;
+	settings.bindAddresses = ["127.0.0.1"];
+	auto listener = listenHTTP(settings, (scope HTTPServerRequest req, scope HTTPServerResponse res) {
+		if (!req.requestURI.canFind("watch=1"))
+		{
+			res.writeBody(`{"metadata":{"resourceVersion":"1"},"items":[]}`, "application/json");
+			return;
+		}
+		res.bodyWriter.flush();
+		sleep(400.msecs);
+		res.bodyWriter.write(watchLine ~ "\n");
+	});
+	scope (exit)
+		listener.stopListening();
+	const apiBase = "http://127.0.0.1:" ~ listener.bindAddresses[0].port.to!string;
+	auto client = new HttpKubeClient(ClusterConfig(apiBase, "tok", "", "", "ai-agents"));
+	client.settings.readTimeout = 100.msecs;
+	string[] lines;
+
+	client.listAllAgents("ai-agents");
+	client.watchAgents("ai-agents", "1", (string line) { lines ~= line; });
+
+	lines.should.equal([watchLine]);
 }
