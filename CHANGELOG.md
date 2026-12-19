@@ -12,6 +12,7 @@ the npm package versions.
 
 ### Changed
 
+- **A failed init step says what it printed.** When a tool step of the init container exits non-zero (a `git clone` exiting 128, a checkout, an install), its `init`/`failed` event now carries the step's last five stderr lines, joined with ` | ` and cut to 500 characters, as its `reason`, with any credentials in a url redacted. Before, the event held only the tool and the exit code, and the error itself stayed in the init container's log, which is gone with the pod. The lines still reach the pod log as before.
 - **An agent that exits 0 after reporting a failure fails the run.** When the CLI's last event says the run failed but the process exits 0, the run now ends `Failed` with exit code 1 instead of `Succeeded`, and starts its `modelFallback`. Pi exits 0 on a failed model call; other CLIs that already exit non-zero are unaffected.
 
 ## v0.24.1
