@@ -26,7 +26,7 @@ flowchart LR
 - **`permission_mode`**: `auto` (the default) enforces the allow/deny lists; `bypass` grants all
   tools. On Gemini that takes `--yolo` and a policy that allows every tool in every approval mode
   (see [Gemini under bypass](agent-runtime.md)).
-- **`max_turns`**: optional cap on agentic turns; omit for uncapped.
+- **`max_turns`**: optional cap on agentic turns; omit for uncapped. Codex and Pi have no turn limit and refuse it: see [Turn limits](../reference/crd-agentdefinition.md#turn-limits).
 - **`resources`**: what the run needs available to it — `env`, `secrets` (env-var name plus an
   allowlisted secret-store key), `mcp_servers` (each with secret-backed `headers` or `env`), `repos`, `skills` / `skills_source` (skills fetched
   into the run's `$HOME/.claude`, plus the source's hook bundle for the vendor the model routes

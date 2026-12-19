@@ -3,7 +3,7 @@ module agentcore.vendors.gemini.setup;
 import agentcore.crds.mcp_server : McpServer;
 import agentcore.kube.bundle : geminiBypassPolicyPath, geminiExperimentsPath, geminiMcpSettingsPath,
 	initializerPath;
-import agentcore.vendors.base.setup : AgentSetup, McpSettings;
+import agentcore.vendors.base.setup : AgentSetup, McpSettings, TurnLimitSettings;
 import agentcore.vendors.gemini.experiments : geminiExperimentsJson;
 import agentcore.vendors.gemini.mcp : geminiMcpServersJson;
 import agentcore.vendors.gemini.policy : geminiBypassPolicyToml;
@@ -36,7 +36,7 @@ enum geminiCliVersion = "0.62.0";
 /// regardless of how it is installed. Guarded by `command -v` so a pre-baked
 /// CLI or an init-container retry is a no-op; any later command that fails fails
 /// the step (`-e`, outside an `||` list, which would switch it off).
-final class GeminiSetup : AgentSetup, McpSettings
+final class GeminiSetup : AgentSetup, McpSettings, TurnLimitSettings
 {
 	private string cliVersion;
 
@@ -73,6 +73,17 @@ final class GeminiSetup : AgentSetup, McpSettings
 			["bash", "-c", write, "write-experiments", geminiExperimentsPath, geminiExperimentsJson],
 			["bash", "-c", write, "write-policy", geminiBypassPolicyPath, geminiBypassPolicyToml],
 		];
+	}
+
+	/// gemini-cli has no flag for a turn cap; it reads `model.maxSessionTurns`. -1 clears
+	/// the cap a restored conversation brought back. In the 0.62.0 source a headless run
+	/// counts its own turns, not the restored ones, and exits with an error past the cap.
+	override string[][] turnLimitSteps(int maxTurns) const @safe
+	{
+		import std.conv : to;
+
+		return [[initializerPath, "mcp-settings", geminiMcpSettingsPath, "model.maxSessionTurns",
+			(maxTurns > 0 ? maxTurns : -1).to!string]];
 	}
 
 	override string name() const @safe

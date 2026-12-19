@@ -13,6 +13,7 @@ the npm package versions.
 ### Changed
 
 - **An agent that exits 0 after reporting a failure fails the run.** When the CLI's last event says the run failed but the process exits 0, the run now ends `Failed` with exit code 1 instead of `Succeeded`, and starts its `modelFallback`. Pi exits 0 on a failed model call; other CLIs that already exit non-zero are unaffected.
+- **`max_turns` applies to Gemini and OpenCode, and Codex and Pi refuse it.** Until now only Claude runs stopped at the cap. A Gemini run now fails when it passes it, and an OpenCode run uses its last turn to answer without tools. Codex and Pi have no turn limit, so an Agent whose definition sets `max_turns` for one of them, as `model` or `modelFallback`, fails before any Job starts. Before upgrading, remove `max_turns` from such definitions. See [Turn limits](https://re-cinq.github.io/ai-agent-subsystem/reference/crd-agentdefinition/#turn-limits).
 
 ## v0.24.1
 

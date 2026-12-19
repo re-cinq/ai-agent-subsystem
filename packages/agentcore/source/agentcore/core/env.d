@@ -70,6 +70,9 @@ enum envFileHeadersPrefix = "AGENT_FILE_HEADERS_";
 // of a vendor whose CLI takes no MCP flag. Secret NAMES only: the credential a
 // `headers_secret` names is injected on its own and expanded by the CLI at load.
 enum envMcpServers = "AGENT_MCP_SERVERS";
+// The recipe's `max_turns`, for the init to write into the settings of a vendor whose
+// CLI has no turn-cap flag. Absent when the recipe sets none.
+enum envMaxTurns = "AGENT_MAX_TURNS";
 // Cap on the bytes the supervisor uploads for one `output.watch` entry with `upload`.
 // Far above the inline cap, because the bytes never ride the event stream; still
 // bounded, because the supervisor reads the file into memory to hash and send it.

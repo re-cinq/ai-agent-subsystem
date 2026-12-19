@@ -965,6 +965,8 @@ private Json runEnv(Agent agent, Station station, AgentDefinitionSpec recipe,
 	// the env var above, which the CLI expands when it loads the file.
 	if (recipe.resources.mcpServers.length)
 		strVar(envMcpServers, toJson(recipe.resources.mcpServers).toString());
+	if (recipe.maxTurns > 0)
+		strVar(envMaxTurns, recipe.maxTurns.to!string);
 	strVar(envRepos, reposJson(recipe.resources.repos));
 	// The recipe's skill names + registry URL — the init fetches each named skill and
 	// the settings from `<skillsSource>/...` into $HOME/.claude so headless claude
@@ -1122,7 +1124,7 @@ bool isReservedEnvName(string name) @safe pure nothrow
 	static immutable string[] reserved = [
 		envSinks, envRepos, envSkills, envSkillsSource, envSkillsAuthorization, envCliVersion, envConversationSource, envConversationId,
 		envConversationPin, envConversationAuth,
-		envSelect, envWatch, envFiles, envMcpServers, envWorkspace, envParameters, envGitCredential, envGitCredentialUrl, envTargetRepo,
+		envSelect, envWatch, envFiles, envMcpServers, envMaxTurns, envWorkspace, envParameters, envGitCredential, envGitCredentialUrl, envTargetRepo,
 		envBranch, envModel, envAgentName, envStationName, envTaskId, envPodName,
 		envPodNamespace, envDeadlineMs, envDelivery, envProvider, homeEnv, pathEnv,
 		envRealtimeStyle, envRealtimeIdleMs, envRealtimeToken, envRealtimePrompt, envRealtimeNextArgv, envRealtimePort,
@@ -2081,6 +2083,18 @@ unittest
 	servers.length.should.equal(1);
 	fromJson!McpServer(servers[0]).should.equal(tools);
 	isReservedEnvName("AGENT_MCP_SERVERS").should.equal(true);
+}
+
+unittest // a definition with max_turns 40 reaches the init container as AGENT_MAX_TURNS=40, controller-owned
+{
+	Agent agent;
+	Station station;
+	AgentDefinition definition;
+	fixtures(agent, station, definition);
+	definition.spec.maxTurns = 40;
+
+	envValue(initContainerOf(buildJob(agent, station, definition, "img")), "AGENT_MAX_TURNS").should.equal("40");
+	isReservedEnvName("AGENT_MAX_TURNS").should.equal(true);
 }
 
 unittest

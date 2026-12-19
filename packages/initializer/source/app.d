@@ -14,8 +14,9 @@ import provision : contextFromEnv, provision;
 /// The init container's entrypoint: read what the controller injected, provision
 /// the environment, and exit with the result (0 success, non-zero fails the Pod
 /// before the supervisor container starts). Re-entered by one of its own steps as
-/// `ai-agent-init mcp-settings <file> <key> <servers json>` to merge a run's MCP
-/// servers into the CLI's settings file, work the slim init image has no tool for.
+/// `ai-agent-init mcp-settings <file> <dotted key> <value json>` to merge a run's MCP
+/// servers or turn cap into the CLI's settings file, work the slim init image has no
+/// tool for.
 /// Run as `ai-agent-init courier` it is a pull request delivery's courier container.
 int main(string[] args)
 {
