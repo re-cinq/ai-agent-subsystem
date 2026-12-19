@@ -1,0 +1,14 @@
+# Keeps one controller replica running through a voluntary disruption (a node
+# drain, a cluster upgrade), so there is always a leader or a standby to take over.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: agent-controller
+  namespace: ai-agents
+  labels:
+    agents.re-cinq.com/component: controller
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      agents.re-cinq.com/component: controller
