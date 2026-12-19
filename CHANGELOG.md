@@ -20,6 +20,7 @@ the npm package versions.
 ### Fixed
 
 - **An idle watch of Agents stays open.** The controller's watch ran on a connection with the 30 s read timeout of ordinary requests, so it broke about once a minute (`inform: Peeking TLS stream: ...`) and runs were picked up by the 15 s poll for about half of the time. The watch now has its own connection, and lasts until the API server closes it after 5 minutes.
+- **`git diff` works in Gemini runs.** gemini-cli starts every shell command with empty git settings, `diff.external` among them, and git then fails with `external diff died`. The init now puts a `git` wrapper on a Gemini run's PATH that drops the empty ones. A clone's own credential helper, SSH command and git hooks apply to the agent's git commands again, as they do on the other CLIs.
 
 ## v0.24.1
 
