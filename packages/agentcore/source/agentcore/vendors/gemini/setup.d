@@ -168,7 +168,7 @@ version (unittest) import std.algorithm.searching : canFind;
 
 version (unittest)
 {
-	import std.conv : octal;
+	import std.conv : octal, to;
 	import std.algorithm.iteration : filter;
 	import std.file : exists, mkdirRecurse, read, rmdirRecurse, setAttributes, symlink, tempDir, write;
 	import std.path : buildPath;
@@ -207,6 +207,16 @@ file='` ~ buildPath(root, "serve") ~ `'/"$(echo "$url" | tr '/:' '__')"
 if [ -n "$out" ]; then cp "$file" "$out"; else cat "$file"; fi
 `);
 		setAttributes(buildPath(bin, "curl"), octal!755);
+		return root;
+	}
+
+	/// A sandbox whose image already ships a `gemini`.
+	string sandboxWithGemini(string name)
+	{
+		const root = geminiSandbox(name);
+		const gemini = buildPath(root, "bin", "gemini");
+		write(gemini, "#!/bin/sh\necho 1.0.0\n");
+		setAttributes(gemini, octal!755);
 		return root;
 	}
 
@@ -329,11 +339,9 @@ unittest // gemini installs and unpacks nothing when the npm integrity differs f
 
 unittest // gemini already on PATH makes a non-default version's step a no-op without a download
 {
-	const root = geminiSandbox("present");
+	const root = sandboxWithGemini("present");
 	scope (exit)
 		rmdirRecurse(root);
-	write(buildPath(root, "bin", "gemini"), "#!/bin/sh\necho 1.0.0\n");
-	setAttributes(buildPath(root, "bin", "gemini"), octal!755);
 
 	foreach (step; (new GeminiSetup(otherGeminiVersion)).installSteps)
 		runInGeminiSandbox(root, step).status.should.equal(0);
@@ -415,11 +423,9 @@ version (unittest)
 
 unittest // git diff prints the change when gemini-cli sets empty GIT_CONFIG pairs including diff.external, and the pair core.pager=cat survives
 {
-	const root = geminiSandbox("git-config");
+	const root = sandboxWithGemini("git-config");
 	scope (exit)
 		rmdirRecurse(root);
-	write(buildPath(root, "bin", "gemini"), "#!/bin/sh\necho 1.0.0\n");
-	setAttributes(buildPath(root, "bin", "gemini"), octal!755);
 	symlink(findExecutable("git"), buildPath(root, "bin", "git"));
 	foreach (step; (new GeminiSetup).installSteps)
 		runInGeminiSandbox(root, step).status.should.equal(0);
@@ -446,8 +452,6 @@ unittest // git diff prints the change when gemini-cli sets empty GIT_CONFIG pai
 		["core.pager", "cat"], ["core.editor", ""], ["sequence.editor", ""], ["diff.external", ""]];
 	foreach (index, pair; pairs)
 	{
-		import std.conv : to;
-
 		geminiEnv["GIT_CONFIG_KEY_" ~ index.to!string] = pair[0];
 		geminiEnv["GIT_CONFIG_VALUE_" ~ index.to!string] = pair[1];
 	}
@@ -458,4 +462,17 @@ unittest // git diff prints the change when gemini-cli sets empty GIT_CONFIG pai
 	[diff.status == 0 ? "diff ok" : "diff failed", diff.output.canFind("-before\n+after\n") ? "shows change" : "no change shown",
 		pager.output]
 		.should.equal(["diff ok", "shows change", "cat\n"]);
+}
+
+unittest // the git wrapper exits 127 with "git: command not found" when the image has no git
+{
+	const root = sandboxWithGemini("git-missing");
+	scope (exit)
+		rmdirRecurse(root);
+	foreach (step; (new GeminiSetup).installSteps)
+		runInGeminiSandbox(root, step).status.should.equal(0);
+
+	const result = runInGeminiSandbox(root, ["bash", "-c", "git status"]);
+
+	[result.status.to!string, result.output].should.equal(["127", "git: command not found\n"]);
 }
