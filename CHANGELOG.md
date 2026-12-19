@@ -9,6 +9,7 @@ the npm package versions.
 ### Added
 
 - **Runs on the Pi coding agent.** A definition whose `model` is `pi` or `pi/<provider>/<model>` (for example `pi/anthropic/claude-sonnet-4-6`) runs [Pi](https://pi.dev) 1.10.0, installed from its checksum-verified GitHub release. Pi runs resume and pin conversations, follow the recipe's tool lists, read MCP servers (http and stdio, not sse), report their session id, and follow the Microsoft Foundry switch for `pi/anthropic/...` and `pi/openai/...` models, with `pi/azure/<deployment>` reaching Azure OpenAI directly. A Pi definition must map its provider's key in `resources.secrets`; one that does not fails before any Job starts. Set the version with `cli.pi` or the `pi-cli` key. See [AgentDefinition: Pi models](https://re-cinq.github.io/ai-agent-subsystem/reference/crd-agentdefinition/#pi-models).
+- **The controller survives a node drain.** The install now has a `PodDisruptionBudget` for the controller (`minAvailable: 1`), so a drain or cluster upgrade evicts one replica at a time, and a topology spread constraint that prefers a node for each replica.
 
 ### Changed
 

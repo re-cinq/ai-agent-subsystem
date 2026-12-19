@@ -22,6 +22,15 @@ spec:
         prometheus.io/path: /metrics
     spec:
       serviceAccountName: agent-controller
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              agents.re-cinq.com/component: controller
+          matchLabelKeys:
+            - pod-template-hash
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

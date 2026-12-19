@@ -27,6 +27,17 @@ spec:
         prometheus.io/path: /metrics
     spec:
       serviceAccountName: agent-controller
+      # Prefer a node each, so one node failing does not take the leader and the standby
+      # together. A preference: a single-node cluster still runs both.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              agents.re-cinq.com/component: controller
+          matchLabelKeys:
+            - pod-template-hash
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
